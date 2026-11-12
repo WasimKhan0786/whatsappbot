@@ -15,23 +15,80 @@ import LiveAgentHandoffCard from './components/LiveAgentHandoffCard';
 import CrmLeadBoard from './components/CrmLeadBoard';
 import LocationManager from './components/LocationManager';
 import GroupManager from './components/GroupManager';
+import PersonalAiManager from './components/PersonalAiManager';
+import DashboardView from './components/DashboardView';
+import ConversationsView from './components/ConversationsView';
+import AnalyticsView from './components/AnalyticsView';
 import CollapsibleSection from './components/CollapsibleSection';
+
 import {
+  LayoutDashboard,
+  ShieldCheck,
+  HeartHandshake,
+  MessagesSquare,
+  BarChart3,
+  Settings,
   Sparkles,
-  ShieldAlert,
   QrCode,
   Users,
   Tag,
   Calendar,
   Sliders,
   MessageSquare,
-  MessagesSquare,
   HelpCircle,
   Eye,
   EyeOff,
   Layers,
   MapPin,
+  Menu,
+  X,
+  Zap,
+  RefreshCw,
+  Cpu,
+  Activity,
+  ChevronRight,
 } from 'lucide-react';
+
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, errorInfo) {
+    console.error('Studio Error Boundary caught error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: 40, textAlign: 'center', background: '#090d16', minHeight: '60vh', color: '#f8fafc' }}>
+          <div style={{ maxWidth: 540, margin: '0 auto', padding: 24, borderRadius: 12, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+            <h3 style={{ color: '#f87171', marginBottom: 8, fontSize: '1.1rem' }}>Studio Encountered an Issue</h3>
+            <p style={{ fontSize: '0.86rem', color: '#cbd5e1', marginBottom: 16 }}>
+              {this.state.error?.message || 'A render error occurred.'}
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
+            >
+              Reload Studio
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   const [settings, setSettings] = useState(null);
@@ -43,22 +100,25 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(true);
+
+  // Active Main Tab in Sidebar
+  // Options: 'DASHBOARD' | 'WHITELIST' | 'PERSONAL_AI' | 'CONVERSATIONS' | 'ANALYTICS' | 'SETTINGS'
+  const [activeTab, setActiveTab] = useState('DASHBOARD');
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  // Modals
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
   const [isEnvModalOpen, setIsEnvModalOpen] = useState(false);
   const [selectedStatTab, setSelectedStatTab] = useState('ALL');
-  const [activeStudioTab, setActiveStudioTab] = useState('HUB');
 
-  // Master Collapse/Expand All toggle key
-  const [allOpenVersion, setAllOpenVersion] = useState(0);
+  const isUpdatingRef = useRef(false);
 
   // Handle stat card click to open details modal
   const handleStatCardClick = (filterKey) => {
     setSelectedStatTab(filterKey);
     setIsEventModalOpen(true);
   };
-
-  const isUpdatingRef = useRef(false);
 
   // Fetch whitelist contacts
   const fetchContacts = useCallback(async () => {
@@ -68,13 +128,12 @@ export default function App() {
       const data = await res.json();
       setContacts(data.data || []);
     } catch (err) {
-      console.error('Failed to load whitelist contacts for CRM:', err);
+      console.error('Failed to load whitelist contacts:', err);
     }
   }, []);
 
   // Fetch settings & statistics
   const fetchSettings = useCallback(async () => {
-    // If currently saving/updating settings, skip polling settings to avoid race condition overwrite
     if (isUpdatingRef.current) return null;
     try {
       const res = await fetch('/api/settings');
@@ -115,7 +174,7 @@ export default function App() {
     setRefreshing(false);
   };
 
-  // Initial load and periodic refresh
+  // Initial load and periodic polling
   useEffect(() => {
     handleRefresh();
     const interval = setInterval(() => {
@@ -126,11 +185,10 @@ export default function App() {
     return () => clearInterval(interval);
   }, [fetchSettings, fetchLogs, fetchContacts]);
 
-  // Update settings handler with optimistic update and concurrency lock
+  // Update settings handler
   const handleUpdateSettings = async (newSettings) => {
     isUpdatingRef.current = true;
     setUpdating(true);
-    // Optimistically update React state immediately so UI never flickers or reverts
     setSettings((prev) => ({ ...(prev || {}), ...newSettings }));
     try {
       const res = await fetch('/api/settings', {
@@ -148,7 +206,6 @@ export default function App() {
       return false;
     } finally {
       setUpdating(false);
-      // Brief safety delay so overlapping background pollers don't revert state
       setTimeout(() => {
         isUpdatingRef.current = false;
       }, 1000);
@@ -170,18 +227,10 @@ export default function App() {
     }
   };
 
-  // Global Expand / Collapse All handler
-  const setAllSections = (open) => {
-    const keys = ['quota', 'handoff', 'qr', 'whitelist', 'crm', 'schedules', 'controls', 'guide'];
-    keys.forEach((k) => localStorage.setItem(`panel_${k}`, String(open)));
-    setAllOpenVersion((v) => v + 1);
-  };
-
   // Instant Auto-Reply All master toggle handler
   const handleToggleAutoReplyAll = async () => {
     const currentVal = settings?.autoReplyAll ?? false;
     const nextVal = !currentVal;
-    // Optimistic UI update
     setSettings((prev) => (prev ? { ...prev, autoReplyAll: nextVal } : prev));
     await handleUpdateSettings({ autoReplyAll: nextVal });
   };
@@ -190,349 +239,504 @@ export default function App() {
   const handleToggleGroupAutoReply = async () => {
     const currentVal = settings?.groupAutoReplyEnabled ?? false;
     const nextVal = !currentVal;
-    // Optimistic UI update
     setSettings((prev) => (prev ? { ...prev, groupAutoReplyEnabled: nextVal } : prev));
     await handleUpdateSettings({ groupAutoReplyEnabled: nextVal });
   };
 
+  const personalAiActiveCount = contacts.filter((c) => c.personalAi?.enabled).length;
+
   return (
-    <div className="app-container">
-      {/* Header */}
-      <Header
-        isEnabled={settings?.isEnabled ?? true}
-        autoReplyAll={settings?.autoReplyAll ?? false}
-        onToggleAutoReplyAll={handleToggleAutoReplyAll}
-        groupAutoReplyEnabled={settings?.groupAutoReplyEnabled ?? false}
-        onToggleGroupAutoReply={handleToggleGroupAutoReply}
-        serverOnline={serverOnline}
-        onRefresh={handleRefresh}
-        onOpenSimulator={() => setIsSimulatorOpen(true)}
-        onOpenEnvModal={() => setIsEnvModalOpen(true)}
-        refreshing={refreshing}
-        updating={updating}
-      />
+    <div className="studio-app-shell">
+      {/* Mobile Backdrop */}
+      {isMobileSidebarOpen && (
+        <div className="sidebar-backdrop" onClick={() => setIsMobileSidebarOpen(false)} />
+      )}
 
-      {/* Metric Cards Bar */}
-      <StatsBar stats={stats} onCardClick={handleStatCardClick} />
+      {/* SIDEBAR NAVIGATION */}
+      <aside className={`studio-sidebar ${isMobileSidebarOpen ? 'open' : ''}`}>
+        {/* Sidebar Brand Header */}
+        <div className="studio-sidebar-header">
+          <div
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              background: 'linear-gradient(135deg, rgba(37, 211, 102, 0.25) 0%, rgba(18, 140, 126, 0.4) 100%)',
+              border: '1px solid rgba(37, 211, 102, 0.4)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#25D366',
+              boxShadow: '0 0 15px rgba(37, 211, 102, 0.25)',
+            }}
+          >
+            <Sparkles size={20} />
+          </div>
 
-      {/* Studio Navigation Bar */}
-      <div className="studio-nav-wrapper">
-        <div className="studio-nav-bar">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontWeight: 800, fontSize: '0.98rem', color: '#f8fafc', letterSpacing: '-0.02em' }}>
+                WhatsApp AI
+              </span>
+              <span
+                style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  padding: '1px 6px',
+                  borderRadius: 6,
+                  background: 'rgba(37, 211, 102, 0.2)',
+                  color: '#25D366',
+                }}
+              >
+                PRO
+              </span>
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span
+                style={{
+                  display: 'inline-block',
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  background: serverOnline ? '#25D366' : '#f87171',
+                }}
+              />
+              {serverOnline ? 'Connected' : 'Offline'}
+            </div>
+          </div>
+        </div>
+
+        {/* 6 Required Sidebar Navigation Items */}
+        <nav className="studio-sidebar-nav">
+          {/* 1. Dashboard */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'HUB' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('HUB')}
+            className={`studio-nav-item ${activeTab === 'DASHBOARD' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('DASHBOARD');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <Sliders size={15} />
-            <span>Studio Hub & Feed</span>
+            <div className="studio-nav-item-left">
+              <LayoutDashboard size={18} />
+              <span>Dashboard</span>
+            </div>
           </button>
 
+          {/* 2. VIP Whitelist */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'WHITELIST' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('WHITELIST')}
+            className={`studio-nav-item ${activeTab === 'WHITELIST' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('WHITELIST');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <Users size={15} />
-            <span>VIP Whitelist</span>
-            {contacts.length > 0 && <span className="nav-badge">{contacts.length}</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'CRM' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('CRM')}
-          >
-            <Tag size={15} />
-            <span>CRM Leads</span>
-            {contacts.filter((c) => c.crmTag === 'HOT_LEAD').length > 0 && (
-              <span className="nav-badge" style={{ background: '#ff4d4d', color: '#fff' }}>
-                🔥 {contacts.filter((c) => c.crmTag === 'HOT_LEAD').length}
+            <div className="studio-nav-item-left">
+              <ShieldCheck size={18} />
+              <span>VIP Whitelist</span>
+            </div>
+            {contacts.length > 0 && (
+              <span
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  padding: '2px 7px',
+                  borderRadius: 10,
+                  background: activeTab === 'WHITELIST' ? '#25D366' : 'rgba(255, 255, 255, 0.1)',
+                  color: activeTab === 'WHITELIST' ? '#000' : '#cbd5e1',
+                }}
+              >
+                {contacts.length}
               </span>
             )}
           </button>
 
+          {/* 3. Personal Conversation AI */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'LOCATION' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('LOCATION')}
+            className={`studio-nav-item ${activeTab === 'PERSONAL_AI' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('PERSONAL_AI');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <MapPin size={15} />
-            <span>GPS Studio</span>
-            <span className="nav-badge" style={{ background: 'rgba(37,211,102,0.2)', color: '#25D366' }}>Live</span>
+            <div className="studio-nav-item-left">
+              <HeartHandshake size={18} color={activeTab === 'PERSONAL_AI' ? '#ec4899' : '#94a3b8'} />
+              <span>Personal AI</span>
+            </div>
+            {personalAiActiveCount > 0 && (
+              <span
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  padding: '2px 6px',
+                  borderRadius: 10,
+                  background: 'rgba(236, 72, 153, 0.25)',
+                  color: '#ec4899',
+                }}
+              >
+                💖 {personalAiActiveCount}
+              </span>
+            )}
           </button>
 
+          {/* 4. Conversations (Live WhatsApp Chat) */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'SCHEDULES' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('SCHEDULES')}
+            className={`studio-nav-item ${activeTab === 'CONVERSATIONS' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('CONVERSATIONS');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <Calendar size={15} />
-            <span>Smart Schedules</span>
-          </button>
-
-          <button
-            type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'GROUPS' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('GROUPS')}
-          >
-            <MessagesSquare size={15} />
-            <span>WhatsApp Groups</span>
+            <div className="studio-nav-item-left">
+              <MessagesSquare size={18} />
+              <span>Conversations</span>
+            </div>
             <span
-              className="nav-badge"
               style={{
-                background: settings?.groupAutoReplyEnabled
-                  ? settings?.groupTargetScope === 'SELECTED'
-                    ? 'rgba(234, 179, 8, 0.2)'
-                    : 'rgba(14, 165, 233, 0.2)'
-                  : 'rgba(148, 163, 184, 0.15)',
-                color: settings?.groupAutoReplyEnabled
-                  ? settings?.groupTargetScope === 'SELECTED'
-                    ? '#fde047'
-                    : '#38bdf8'
-                  : '#94a3b8',
+                fontSize: '0.65rem',
+                fontWeight: 700,
+                padding: '2px 6px',
+                borderRadius: 8,
+                background: 'rgba(56, 189, 248, 0.15)',
+                color: '#38bdf8',
               }}
             >
-              {settings?.groupAutoReplyEnabled
-                ? settings?.groupTargetScope === 'SELECTED'
-                  ? `🎯 ${settings?.targetGroups?.length || 0}`
-                  : 'Active'
-                : 'Off'}
+              Live
             </span>
           </button>
 
+          {/* 5. Analytics */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'QR' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('QR')}
+            className={`studio-nav-item ${activeTab === 'ANALYTICS' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('ANALYTICS');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <QrCode size={15} />
-            <span>WhatsApp Connect</span>
+            <div className="studio-nav-item-left">
+              <BarChart3 size={18} />
+              <span>Analytics</span>
+            </div>
           </button>
 
+          {/* 6. Settings */}
           <button
             type="button"
-            className={`studio-nav-tab ${activeStudioTab === 'ALL' ? 'active' : ''}`}
-            onClick={() => setActiveStudioTab('ALL')}
+            className={`studio-nav-item ${activeTab === 'SETTINGS' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('SETTINGS');
+              setIsMobileSidebarOpen(false);
+            }}
           >
-            <Layers size={15} />
-            <span>All Modules</span>
+            <div className="studio-nav-item-left">
+              <Settings size={18} />
+              <span>Settings</span>
+            </div>
           </button>
-        </div>
-      </div>
+        </nav>
 
-      {/* Expand/Collapse Bar when viewing All Modules */}
-      {activeStudioTab === 'ALL' && (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 16,
-            padding: '8px 14px',
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            borderRadius: 12,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Layers size={15} color="#25D366" />
-            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#94a3b8' }}>
-              All Studio Sections
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8 }}>
+        {/* Sidebar Footer with Quick Actions */}
+        <div className="studio-sidebar-footer">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button
               type="button"
               className="chip-btn"
-              onClick={() => setAllSections(true)}
-              style={{ fontSize: '0.74rem', padding: '4px 10px' }}
+              onClick={() => {
+                setIsSimulatorOpen(true);
+                setIsMobileSidebarOpen(false);
+              }}
+              style={{ width: '100%', justifyContent: 'center', fontSize: '0.78rem', padding: '7px' }}
             >
-              <Eye size={12} style={{ marginRight: 4 }} />
-              Expand All
+              <Zap size={14} style={{ marginRight: 6 }} color="#facc15" />
+              Open Simulator
             </button>
+
             <button
               type="button"
               className="chip-btn"
-              onClick={() => setAllSections(false)}
-              style={{ fontSize: '0.74rem', padding: '4px 10px' }}
+              onClick={() => {
+                setIsEnvModalOpen(true);
+                setIsMobileSidebarOpen(false);
+              }}
+              style={{ width: '100%', justifyContent: 'center', fontSize: '0.78rem', padding: '7px' }}
             >
-              <EyeOff size={12} style={{ marginRight: 4 }} />
-              Collapse All
+              <Cpu size={14} style={{ marginRight: 6 }} color="#38bdf8" />
+              API Key Config
             </button>
           </div>
         </div>
-      )}
+      </aside>
 
-      {/* Dynamic Module Content View */}
-      <div key={allOpenVersion}>
-        {/* Module 1: Studio Hub & Feed */}
-        {(activeStudioTab === 'HUB' || activeStudioTab === 'ALL') && (
-          <>
-            <CollapsibleSection
-              title="Bot Control & Live Message Audit Log"
-              icon={Sliders}
-              storageKey="controls"
-              defaultOpen={true}
-              subtitle="Master toggle, anti-ban protection shield, persona customization, and real-time message feed"
+      {/* MAIN VIEWPORT */}
+      <main className="studio-main-viewport">
+        {/* Top Navbar */}
+        <header className="studio-topbar">
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="mobile-toggle-btn"
+              onClick={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
             >
-              <main className="dashboard-grid">
+              {isMobileSidebarOpen ? <X size={22} /> : <Menu size={22} />}
+            </button>
+
+            <div>
+              <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#f8fafc' }}>
+                {activeTab === 'DASHBOARD' && 'Dashboard'}
+                {activeTab === 'WHITELIST' && 'VIP Whitelist & Access Control'}
+                {activeTab === 'PERSONAL_AI' && 'Personal Conversation AI'}
+                {activeTab === 'CONVERSATIONS' && 'Live WhatsApp Conversations'}
+                {activeTab === 'ANALYTICS' && 'Analytics & Intelligence'}
+                {activeTab === 'SETTINGS' && 'Studio Configuration & Tools'}
+              </h1>
+            </div>
+          </div>
+
+          {/* Quick Header Action Toggles */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {/* Auto-Reply All Toggle */}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleToggleAutoReplyAll}
+              disabled={updating}
+              style={{
+                fontSize: '0.75rem',
+                padding: '5px 10px',
+                background: settings?.autoReplyAll ? 'rgba(37, 211, 102, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                color: settings?.autoReplyAll ? '#25D366' : '#94a3b8',
+                borderColor: settings?.autoReplyAll ? 'rgba(37, 211, 102, 0.4)' : undefined,
+              }}
+              title="Toggle public Auto-Reply All vs Strict Whitelist"
+            >
+              <Sparkles size={12} style={{ marginRight: 4 }} />
+              Auto-Reply All: {settings?.autoReplyAll ? 'ON' : 'OFF'}
+            </button>
+
+            {/* Group Auto-Reply Toggle */}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleToggleGroupAutoReply}
+              disabled={updating}
+              style={{
+                fontSize: '0.75rem',
+                padding: '5px 10px',
+                background: settings?.groupAutoReplyEnabled ? 'rgba(14, 165, 233, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                color: settings?.groupAutoReplyEnabled ? '#38bdf8' : '#94a3b8',
+                borderColor: settings?.groupAutoReplyEnabled ? 'rgba(14, 165, 233, 0.4)' : undefined,
+              }}
+              title="Toggle WhatsApp Group Auto-replies"
+            >
+              <MessagesSquare size={12} style={{ marginRight: 4 }} />
+              Groups: {settings?.groupAutoReplyEnabled ? 'ON' : 'OFF'}
+            </button>
+
+            {/* Refresh Button */}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              style={{ fontSize: '0.75rem', padding: '5px 10px' }}
+              title="Refresh studio status"
+            >
+              <RefreshCw
+                size={12}
+                style={{
+                  marginRight: 4,
+                  animation: refreshing ? 'spin 1s linear infinite' : 'none',
+                }}
+              />
+              {refreshing ? 'Refreshing' : 'Refresh'}
+            </button>
+          </div>
+        </header>
+
+        {/* Dynamic Screen Viewport Area */}
+        <div className="studio-content-area">
+          <ErrorBoundary>
+          {/* VIEW 1: DASHBOARD */}
+          {activeTab === 'DASHBOARD' && (
+            <DashboardView
+              settings={settings}
+              stats={stats}
+              contacts={contacts}
+              logs={logs}
+              serverOnline={serverOnline}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onOpenSimulator={() => setIsSimulatorOpen(true)}
+              onOpenEnvModal={() => setIsEnvModalOpen(true)}
+              onRefresh={handleRefresh}
+            />
+          )}
+
+          {/* VIEW 2: VIP WHITELIST */}
+          {activeTab === 'WHITELIST' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <div
+                className="card"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(37, 211, 102, 0.08) 0%, rgba(15, 23, 42, 0.8) 100%)',
+                  borderColor: 'rgba(37, 211, 102, 0.25)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: 'rgba(37, 211, 102, 0.2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#25D366',
+                    }}
+                  >
+                    <ShieldCheck size={24} />
+                  </div>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: '#f8fafc' }}>
+                      VIP Whitelist & Access Control
+                    </h2>
+                    <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#94a3b8' }}>
+                      Manage authorized numbers, relationship personas, CRM lead scoring, and learned chat styles. Only VIP contacts can access Personal AI.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <WhitelistManager onContactsUpdated={fetchContacts} />
+            </div>
+          )}
+
+          {/* VIEW 3: PERSONAL CONVERSATION AI */}
+          {activeTab === 'PERSONAL_AI' && (
+            <PersonalAiManager
+              contacts={contacts}
+              onContactsUpdated={fetchContacts}
+              wasimDefaultProfile={settings?.wasimProfile}
+            />
+          )}
+
+          {/* VIEW 4: CONVERSATIONS (Live WhatsApp Chat Interface) */}
+          {activeTab === 'CONVERSATIONS' && (
+            <ConversationsView
+              contacts={contacts}
+              logs={logs}
+              onRefresh={handleRefresh}
+            />
+          )}
+
+          {/* VIEW 5: ANALYTICS */}
+          {activeTab === 'ANALYTICS' && (
+            <AnalyticsView
+              stats={stats}
+              contacts={contacts}
+              logs={logs}
+            />
+          )}
+
+          {/* VIEW 6: SETTINGS (All studio configuration modules) */}
+          {activeTab === 'SETTINGS' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+              {/* WhatsApp Web Direct QR Connect */}
+              <CollapsibleSection
+                title="WhatsApp Web Direct QR Connect"
+                icon={QrCode}
+                storageKey="qr"
+                defaultOpen={true}
+                subtitle="Baileys WebSocket persistent session link and live connection status"
+              >
+                <WhatsAppWebCard />
+              </CollapsibleSection>
+
+              {/* Bot Controls & Anti-Ban Tuning */}
+              <CollapsibleSection
+                title="Master Bot Controls & Anti-Ban Tuning"
+                icon={Sliders}
+                storageKey="controls"
+                defaultOpen={true}
+                subtitle="Master bot toggle, auto-reply rules, human typing simulation, and profanity filter"
+              >
                 <BotControls
                   settings={settings}
                   onUpdateSettings={handleUpdateSettings}
                   updating={updating}
-                />
-
-                <MessageLogs
                   logs={logs}
-                  onClearLogs={handleClearLogs}
-                  loadingLogs={loadingLogs}
+                  onRefresh={handleRefresh}
                 />
-              </main>
-            </CollapsibleSection>
+              </CollapsibleSection>
 
-            <CollapsibleSection
-              title="Google Gemini AI Quota & Failover Limits"
-              icon={Sparkles}
-              storageKey="quota"
-              defaultOpen={true}
-              subtitle="Real-time daily API limit tracker & automatic fallback model routing"
-            >
-              <GeminiQuotaCard onOpenEnvModal={() => setIsEnvModalOpen(true)} />
-            </CollapsibleSection>
+              {/* WhatsApp Group Auto-Reply Studio */}
+              <CollapsibleSection
+                title="WhatsApp Group Auto-Reply & Selective Targeting"
+                icon={MessagesSquare}
+                storageKey="groups"
+                defaultOpen={false}
+                subtitle="Group targeting scope, live groups fetcher, and prompt customizer"
+              >
+                <GroupManager
+                  settings={settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  updating={updating}
+                  logs={logs}
+                />
+              </CollapsibleSection>
 
-            <CollapsibleSection
-              title="Live Agent Handoff & Auto-Pause Guard"
-              icon={ShieldAlert}
-              storageKey="handoff"
-              defaultOpen={true}
-              subtitle="Keyword triggers & 3-attempt consecutive failure auto-handover management"
-            >
-              <LiveAgentHandoffCard onHandoffChanged={handleRefresh} />
-            </CollapsibleSection>
-          </>
-        )}
+              {/* Real-time GPS Location Manager */}
+              <CollapsibleSection
+                title="Real-Time GPS Location Tracking & Auto-Sharing"
+                icon={MapPin}
+                storageKey="location"
+                defaultOpen={false}
+                subtitle="Live phone GPS tracking, native WhatsApp map pins, and smart location auto-replies"
+              >
+                <LocationManager />
+              </CollapsibleSection>
 
-        {/* Module 2: VIP Whitelist Contacts & Personas */}
-        {(activeStudioTab === 'WHITELIST' || activeStudioTab === 'ALL') && (
-          <CollapsibleSection
-            title="VIP Whitelist Contacts & Access Control"
-            icon={Users}
-            storageKey="whitelist"
-            defaultOpen={true}
-            badge={
-              contacts.length > 0 ? (
-                <span style={{ fontSize: '0.73rem', background: 'rgba(37,211,102,0.15)', color: '#25D366', padding: '2px 8px', borderRadius: 10, fontWeight: 600 }}>
-                  {contacts.length} Contacts
-                </span>
-              ) : null
-            }
-            subtitle="Restrict automated AI replies exclusively to whitelisted numbers"
-          >
-            <WhitelistManager onContactsUpdated={handleRefresh} />
-          </CollapsibleSection>
-        )}
+              {/* Smart Schedules & Proactive Outbound Bot */}
+              <CollapsibleSection
+                title="Smart Schedules & Outbound Messaging"
+                icon={Calendar}
+                storageKey="schedules"
+                defaultOpen={false}
+                subtitle="Predefined priority auto-replies and autonomous Date & Time direct WhatsApp messages"
+              >
+                <ScheduleManager />
+              </CollapsibleSection>
 
-        {/* Module 3: CRM Leads & Sentiment */}
-        {(activeStudioTab === 'CRM' || activeStudioTab === 'ALL') && (
-          <CollapsibleSection
-            title="CRM Lead Auto-Tagging & Sentiment Dashboard"
-            icon={Tag}
-            storageKey="crm"
-            defaultOpen={true}
-            subtitle="Autonomous Gemini AI customer sentiment analysis and high-converting lead scoring"
-          >
-            <CrmLeadBoard contacts={contacts} onRefresh={fetchContacts} />
-          </CollapsibleSection>
-        )}
+              {/* Gemini Quota & Token Metrics */}
+              <CollapsibleSection
+                title="Gemini Quota & Token Telemetry"
+                icon={Sparkles}
+                storageKey="quota"
+                defaultOpen={false}
+                subtitle="Real-time Google Gemini API rate limits, TPM / RPM tracking, and key pool rotation"
+              >
+                <GeminiQuotaCard />
+              </CollapsibleSection>
 
-        {/* Module 4: GPS & Live Location */}
-        {(activeStudioTab === 'LOCATION' || activeStudioTab === 'ALL') && (
-          <CollapsibleSection
-            title="Real-Time GPS Location Tracking & Auto-Sharing"
-            icon={MapPin}
-            storageKey="location"
-            defaultOpen={true}
-            subtitle="Live phone GPS tracking, native WhatsApp map pins, and smart 'kaha ho' intent auto-replies"
-          >
-            <LocationManager />
-          </CollapsibleSection>
-        )}
-
-        {/* Module 5: Smart Schedules & Outbound */}
-        {(activeStudioTab === 'SCHEDULES' || activeStudioTab === 'ALL') && (
-          <CollapsibleSection
-            title="Smart Schedules & Proactive Outbound Bot"
-            icon={Calendar}
-            storageKey="schedules"
-            defaultOpen={true}
-            subtitle="Predefined priority auto-replies and autonomous Date & Time direct WhatsApp messages"
-          >
-            <ScheduleManager />
-          </CollapsibleSection>
-        )}
-
-        {/* Module 6: WhatsApp Connect & Setup */}
-        {(activeStudioTab === 'QR' || activeStudioTab === 'ALL') && (
-          <>
-            <CollapsibleSection
-              title="WhatsApp Web Direct QR Connect"
-              icon={QrCode}
-              storageKey="qr"
-              defaultOpen={true}
-              subtitle="Baileys WebSocket direct link with auto-reconnect and persistent session"
-            >
-              <WhatsAppWebCard />
-            </CollapsibleSection>
-
-            <CollapsibleSection
-              title="WhatsApp Cloud API Setup Guide & Credentials"
-              icon={HelpCircle}
-              storageKey="guide"
-              defaultOpen={false}
-              subtitle="Optional Meta Cloud API webhook verification credentials and endpoints"
-            >
-              <SetupGuide envStatus={envStatus} />
-            </CollapsibleSection>
-          </>
-        )}
-
-        {/* Module 7: WhatsApp Groups Studio */}
-        {(activeStudioTab === 'GROUPS' || activeStudioTab === 'ALL') && (
-          <CollapsibleSection
-            title="WhatsApp Group Auto-Reply & Selective Targeting"
-            icon={MessagesSquare}
-            storageKey="groups"
-            defaultOpen={true}
-            badge={
-              settings?.groupAutoReplyEnabled ? (
-                <span
-                  style={{
-                    fontSize: '0.73rem',
-                    background: 'rgba(14,165,233,0.15)',
-                    color: '#38bdf8',
-                    padding: '2px 8px',
-                    borderRadius: 10,
-                    fontWeight: 600,
-                  }}
-                >
-                  {settings?.groupTargetScope === 'SELECTED'
-                    ? `🎯 ${settings?.targetGroups?.length || 0} Targets`
-                    : '🌐 All Groups Active'}
-                </span>
-              ) : null
-            }
-            subtitle="Target specific WhatsApp groups, live groups fetcher, smart prompt, and anti-spam protection"
-          >
-            <GroupManager
-              settings={settings}
-              onUpdateSettings={handleUpdateSettings}
-              updating={updating}
-              logs={logs}
-            />
-          </CollapsibleSection>
-        )}
-      </div>
+              {/* Meta Cloud API Setup Guide */}
+              <CollapsibleSection
+                title="WhatsApp Cloud API Setup Guide"
+                icon={HelpCircle}
+                storageKey="guide"
+                defaultOpen={false}
+                subtitle="Optional Meta Cloud API webhook verification credentials and endpoints"
+              >
+                <SetupGuide envStatus={envStatus} />
+              </CollapsibleSection>
+            </div>
+          )}
+          </ErrorBoundary>
+        </div>
+      </main>
 
       {/* Webhook & Gemini Simulator Modal */}
       <SimulatorModal

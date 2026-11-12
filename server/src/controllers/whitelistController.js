@@ -307,6 +307,228 @@ async function setContactMessageLimit(req, res) {
   }
 }
 
+// PUT /api/whitelist/:id/personal-ai
+// Updates dedicated Personal Conversation AI settings for this VIP contact
+async function updatePersonalAiSettings(req, res) {
+  try {
+    const { id } = req.params;
+    const {
+      enabled,
+      identityMode,
+      memoryEnabled,
+      personality,
+      customPersonality,
+      conversationContext,
+      muskanFamilyMode,
+      wasimContext,
+      customInstructions,
+      knowledgeBase,
+    } = req.body;
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'VIP Contact not found.' });
+    }
+
+    if (!contact.personalAi) {
+      contact.personalAi = {};
+    }
+
+    if (enabled !== undefined) {
+      contact.personalAi.enabled = Boolean(enabled);
+    }
+    if (identityMode !== undefined) {
+      contact.personalAi.identityMode = identityMode;
+    }
+    if (memoryEnabled !== undefined) {
+      contact.personalAi.memoryEnabled = Boolean(memoryEnabled);
+    }
+    if (personality !== undefined) {
+      contact.personalAi.personality = personality;
+    }
+    if (customPersonality !== undefined) {
+      contact.personalAi.customPersonality = String(customPersonality).trim();
+    }
+    if (conversationContext !== undefined) {
+      contact.personalAi.conversationContext = String(conversationContext).trim();
+    }
+
+    // Muskan & Family Mode (Requirements 1, 4, 8)
+    if (muskanFamilyMode) {
+      contact.personalAi.muskanFamilyMode = {
+        enabled: Boolean(muskanFamilyMode.enabled),
+        whoIsMuskan: String(muskanFamilyMode.whoIsMuskan || '').trim(),
+        relationshipHistory: String(muskanFamilyMode.relationshipHistory || '').trim(),
+        familyRole: muskanFamilyMode.familyRole || 'MUSKAN',
+        brotherCommunicationReason: String(muskanFamilyMode.brotherCommunicationReason || '').trim(),
+        contextNotes: String(muskanFamilyMode.contextNotes || '').trim(),
+      };
+    }
+
+    // Wasim Context (Requirements 2, 3, 4)
+    if (wasimContext) {
+      contact.personalAi.wasimContext = {
+        careerSituation: String(wasimContext.careerSituation || '').trim(),
+        educationBackground: String(wasimContext.educationBackground || '').trim(),
+        intentionsAndFeelings: String(wasimContext.intentionsAndFeelings || '').trim(),
+        personalBackground: String(wasimContext.personalBackground || '').trim(),
+        communicationReason: String(wasimContext.communicationReason || '').trim(),
+      };
+    }
+
+    if (customInstructions !== undefined) {
+      contact.personalAi.customInstructions = String(customInstructions).trim();
+    }
+    if (knowledgeBase !== undefined) {
+      contact.personalAi.knowledgeBase = String(knowledgeBase).trim();
+    }
+
+    contact.personalAi.updatedAt = new Date();
+    await contact.save();
+
+    res.json({
+      success: true,
+      message: `Personal Conversation AI settings updated for ${contact.name || contact.phoneNumber}.`,
+      data: contact,
+    });
+  } catch (error) {
+    console.error('[WhitelistController] updatePersonalAiSettings error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// POST /api/whitelist/:id/personal-ai/takeover
+// Toggles manual human takeover for a VIP contact, pausing or resuming AI
+async function togglePersonalAiTakeover(req, res) {
+  try {
+    const { id } = req.params;
+    const { takeover, reason } = req.body;
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'VIP Contact not found.' });
+    }
+
+    if (!contact.personalAi) {
+      contact.personalAi = {};
+    }
+
+    const nextTakeover = takeover !== undefined ? Boolean(takeover) : !contact.personalAi.manualTakeover;
+    contact.personalAi.manualTakeover = nextTakeover;
+    contact.personalAi.takeoverReason = nextTakeover ? (reason || 'Manual human takeover by Wasim via dashboard') : '';
+    contact.personalAi.takeoverAt = nextTakeover ? new Date() : null;
+    await contact.save();
+
+    // Sync with ChatSession live agent handover engine
+    try {
+      const { activateHandover, resumeSession } = require('../services/chatHistoryService');
+      const cleanPhone = contact.phoneNumber.replace(/\D/g, '');
+      if (nextTakeover) {
+        await activateHandover(contact.phoneNumber, 'KEYWORD_HUMAN');
+        if (cleanPhone) await activateHandover(cleanPhone, 'KEYWORD_HUMAN');
+      } else {
+        await resumeSession(contact.phoneNumber);
+        if (cleanPhone) await resumeSession(cleanPhone);
+      }
+    } catch (syncErr) {
+      console.warn('[WhitelistController] Handover sync note:', syncErr.message);
+    }
+
+    res.json({
+      success: true,
+      manualTakeover: nextTakeover,
+      message: nextTakeover
+        ? `Manual takeover ACTIVATED for ${contact.name || contact.phoneNumber}. AI is paused so you can chat directly.`
+        : `Manual takeover DEACTIVATED for ${contact.name || contact.phoneNumber}. AI replies have resumed.`,
+      data: contact,
+    });
+  } catch (error) {
+    console.error('[WhitelistController] togglePersonalAiTakeover error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// GET /api/whitelist/:id/personal-ai/messages
+// Retrieves recent message logs and conversation turns for live monitoring
+async function getPersonalAiContactMessages(req, res) {
+  try {
+    const { id } = req.params;
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'VIP Contact not found.' });
+    }
+
+    const MessageLog = require('../models/MessageLog');
+    const ChatSession = require('../models/ChatSession');
+    const cleanDigits = contact.phoneNumber.replace(/\D/g, '');
+
+    // 1. Fetch recent message logs
+    const logs = await MessageLog.find({
+      $or: [
+        { sender: contact.phoneNumber },
+        { sender: cleanDigits },
+        { sender: { $regex: cleanDigits, $options: 'i' } },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .limit(40);
+
+    // 2. Fetch session multi-turn context
+    let session = await ChatSession.findOne({ sessionId: contact.phoneNumber });
+    if (!session && cleanDigits) {
+      session = await ChatSession.findOne({ sessionId: { $regex: cleanDigits } });
+    }
+
+    res.json({
+      success: true,
+      contact: {
+        _id: contact._id,
+        name: contact.name,
+        phoneNumber: contact.phoneNumber,
+        relationship: contact.relationship,
+        personalAi: contact.personalAi,
+      },
+      logs: logs.reverse(),
+      sessionMessages: session ? session.messages : [],
+      isHandedOff: Boolean(session?.isHandedOff || contact.personalAi?.manualTakeover),
+    });
+  } catch (error) {
+    console.error('[WhitelistController] getPersonalAiContactMessages error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// DELETE /api/whitelist/:id/personal-ai/memory
+// Resets conversation memory for this contact while keeping their configuration intact
+async function clearPersonalAiContactMemory(req, res) {
+  try {
+    const { id } = req.params;
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'VIP Contact not found.' });
+    }
+
+    const ChatSession = require('../models/ChatSession');
+    const cleanDigits = contact.phoneNumber.replace(/\D/g, '');
+
+    await ChatSession.deleteMany({
+      $or: [
+        { sessionId: contact.phoneNumber },
+        { sessionId: cleanDigits },
+        { sessionId: { $regex: cleanDigits } },
+      ],
+    });
+
+    res.json({
+      success: true,
+      message: `Conversation memory cleared for ${contact.name || contact.phoneNumber}. Next message will start with a fresh context.`,
+    });
+  } catch (error) {
+    console.error('[WhitelistController] clearPersonalAiContactMemory error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
 module.exports = {
   getContacts,
   addContact,
@@ -317,5 +539,9 @@ module.exports = {
   resetMessageCounter,
   setContactMessageLimit,
   syncBotSettings,
+  updatePersonalAiSettings,
+  togglePersonalAiTakeover,
+  getPersonalAiContactMessages,
+  clearPersonalAiContactMemory,
 };
 

@@ -497,10 +497,13 @@ const simulateIncoming = async (req, res) => {
     let matchedContact = null;
     try {
       const allContacts = await WhitelistContact.find();
-      matchedContact = allContacts.find((c) => {
-        const cClean = c.phoneNumber.replace(/\D/g, '');
-        return cleanSender === cClean || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
+      const matchingContacts = allContacts.filter((c) => {
+        const cClean = (c.phoneNumber || '').replace(/\D/g, '');
+        const s10 = cleanSender.slice(-10);
+        const c10 = cClean.slice(-10);
+        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
       });
+      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
     } catch (cErr) {
       console.warn('Simulation contact lookup warning:', cErr.message);
     }
@@ -586,6 +589,22 @@ const simulateIncoming = async (req, res) => {
           log,
         });
       }
+    }
+
+    // 2.45 Check if Personal Conversation AI Manual Human Takeover is active
+    if (matchedContact?.personalAi?.enabled && matchedContact?.personalAi?.manualTakeover) {
+      const log = await MessageLog.create({
+        sender,
+        messageIn: messageText,
+        messageOut: '[Personal AI Manual Takeover - Human handling conversation directly]',
+        status: 'PAUSED_FOR_AGENT',
+      });
+      return res.json({
+        success: false,
+        status: 'PAUSED_FOR_AGENT',
+        message: `Personal AI Manual Takeover is ACTIVE for ${matchedContact.name || sender}. Automated replies are paused so Wasim can chat directly.`,
+        log,
+      });
     }
 
     // 2.5 Check if session is paused for Live Agent
@@ -754,8 +773,9 @@ const simulateIncoming = async (req, res) => {
     }
 
     // 🛑 PROFANITY & ABUSE DETECTION INTERCEPT (Owner-Predefined Reply & Strikes)
+    // NEVER intercept Personal Conversation AI contacts - Personal AI handles conversations with dignity and adab
     const isProfanityFilterActive = settings.profanityFilterEnabled ?? true;
-    if (!replyText && isProfanityFilterActive) {
+    if (!replyText && isProfanityFilterActive && !matchedContact?.personalAi?.enabled) {
       const profanityResult = detectProfanity(messageText, settings.customProfanityKeywords || []);
       if (profanityResult.hasProfanity) {
         const strikeInfo = handleProfanityStrike(senderPhone || 'simulator', profanityResult.detectedWord, settings, isAutoReplyAll);
@@ -766,7 +786,7 @@ const simulateIncoming = async (req, res) => {
       }
     }
 
-    if (!replyText) {
+    if (!replyText && !matchedContact?.personalAi?.enabled) {
       try {
         classificationResult = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classificationResult.category === 'ROUTINE' && classificationResult.templateReply) {
@@ -788,15 +808,23 @@ const simulateIncoming = async (req, res) => {
     let failResult = null;
     if (!replyText) {
       try {
+        const isPersonalAiContact = Boolean(matchedContact?.personalAi?.enabled);
+        const isMemoryAllowed = isPersonalAiContact
+          ? (matchedContact.personalAi.memoryEnabled !== false)
+          : true;
+        const chatHistory = isMemoryAllowed ? await getGeminiChatHistory(sender) : [];
+        const isFirstMessage = !chatHistory || chatHistory.length === 0;
+
         const dynamicPrompt = buildDynamicPersonaPrompt(
           settings.systemPrompt,
           matchedContact,
           sender,
           messageText,
           null,
-          isAutoReplyAll
+          isAutoReplyAll,
+          settings.wasimProfile,
+          isFirstMessage
         );
-        const chatHistory = await getGeminiChatHistory(sender);
 
         const routerResult = await routeAndGenerateAiReply({
           userMessage: messageText,
@@ -804,6 +832,7 @@ const simulateIncoming = async (req, res) => {
           dynamicPrompt,
           chatHistory,
           mediaPayload: null,
+          isPersonalAi: isPersonalAiContact,
         });
         replyText = routerResult.replyText;
         await resetFailedAttempts(sender);
@@ -851,8 +880,8 @@ const simulateIncoming = async (req, res) => {
       }
     }
 
-    // Strictly sanitize kinship terms when Global Auto-Reply All is active
-    if (isAutoReplyAll && replyText) {
+    // Strictly sanitize kinship terms when Global Auto-Reply All is active (except Personal AI)
+    if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText) {
       replyText = stripKinshipTerms(replyText);
     }
 
@@ -1627,6 +1656,55 @@ const getConnectedWhatsAppGroups = async (req, res) => {
   }
 };
 
+/**
+ * POST /api/messages/manual-send
+ * Allows Wasim to send a manual WhatsApp message or test reply directly from the dashboard
+ */
+const sendManualMessage = async (req, res) => {
+  try {
+    const { recipient, message } = req.body;
+    if (!recipient || !message) {
+      return res.status(400).json({ success: false, error: 'Recipient and message text are required.' });
+    }
+
+    const { sendBaileysMessage } = require('../services/baileysService');
+    const { recordMessageExchange } = require('../services/chatHistoryService');
+    const MessageLog = require('../models/MessageLog');
+
+    let delivered = false;
+    let deliveryNote = '';
+
+    try {
+      await sendBaileysMessage(recipient, message);
+      delivered = true;
+      deliveryNote = 'Delivered live via WhatsApp Baileys socket';
+    } catch (sockErr) {
+      deliveryNote = `Baileys delivery skipped (${sockErr.message}). Logged to session history.`;
+    }
+
+    const log = await MessageLog.create({
+      sender: recipient,
+      messageIn: '[Manual Message Sent via Dashboard]',
+      messageOut: message,
+      status: delivered ? 'PROCESSED' : 'MANUAL_DISPATCHED',
+      routingCategory: 'MANUAL_TAKEOVER',
+    });
+
+    await recordMessageExchange(recipient, '[Human Intervention]', message);
+
+    res.json({
+      success: true,
+      delivered,
+      note: deliveryNote,
+      log,
+      message: `Message ${delivered ? 'sent successfully via WhatsApp' : 'recorded in chat session'}!`,
+    });
+  } catch (error) {
+    console.error('Error in sendManualMessage:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
 module.exports = {
   getSettings,
   updateSettings,
@@ -1662,6 +1740,7 @@ module.exports = {
   testSpeechEndpoint,
   testGroupReply,
   getConnectedWhatsAppGroups,
+  sendManualMessage,
 };
 
 

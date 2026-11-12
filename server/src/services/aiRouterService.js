@@ -63,6 +63,7 @@ async function routeAndGenerateAiReply({
   dynamicPrompt,
   chatHistory = [],
   mediaPayload = null,
+  isPersonalAi = false,
 }) {
   const targetSender = senderPhone || sender || '';
 
@@ -128,8 +129,8 @@ async function routeAndGenerateAiReply({
   let replyText = null;
   let chosenProvider = 'GEMINI';
 
-  // 3. Route Routine Queries to Groq for lightning-fast replies
-  if (queryComplexity === 'ROUTINE' && !mediaPayload) {
+  // 3. Route Routine Queries to Groq for lightning-fast replies (unless Personal AI is active)
+  if (queryComplexity === 'ROUTINE' && !mediaPayload && !isPersonalAi) {
     if (isGroqAvailable()) {
       try {
         console.log(`[AI Router] ⚡ Routing routine query to Groq (Llama-3.3-70b)...`);

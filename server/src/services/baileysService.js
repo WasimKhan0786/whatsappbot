@@ -542,10 +542,14 @@ async function initBaileys(forceRestart = false) {
           let matchedContact = null;
           try {
             const allContacts = await WhitelistContact.find();
-            matchedContact = allContacts.find((c) => {
-              const cClean = c.phoneNumber.replace(/\D/g, '');
-              return cleanSender === cClean || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
+            const matchingContacts = allContacts.filter((c) => {
+              const cClean = (c.phoneNumber || '').replace(/\D/g, '');
+              const s10 = cleanSender.slice(-10);
+              const c10 = cClean.slice(-10);
+              return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
             });
+            // Prioritize contact with personalAi enabled
+            matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
           } catch (cErr) {
             console.warn('[Baileys] Contact lookup warning:', cErr.message);
           }
@@ -666,6 +670,21 @@ async function initBaileys(forceRestart = false) {
                 });
               } catch (capLogErr) {}
             }
+            continue;
+          }
+
+          // Check if Personal Conversation AI Manual Human Takeover is active
+          if (matchedContact?.personalAi?.enabled && matchedContact?.personalAi?.manualTakeover) {
+            console.log(`[Baileys] 🛑 Personal AI Manual Human Takeover active for ${senderPhone} (${matchedContact.name || 'VIP'}). AI response paused.`);
+            try {
+              await MessageLog.create({
+                sender: senderPhone,
+                messageIn: messageText,
+                messageOut: '[Personal AI Manual Takeover Active - Human handling conversation]',
+                status: 'PAUSED_FOR_AGENT',
+                metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+              });
+            } catch (pAiErr) {}
             continue;
           }
 
@@ -871,11 +890,37 @@ async function initBaileys(forceRestart = false) {
             }
           }
 
+          // Pre-fetch chat history to evaluate first message greeting and conversation memory
+          const isPersonalAiContact = Boolean(matchedContact?.personalAi?.enabled);
+          const isMemoryAllowed = isPersonalAiContact
+            ? (matchedContact.personalAi.memoryEnabled !== false)
+            : true;
+          let chatHistory = [];
+          if (isMemoryAllowed) {
+            try {
+              chatHistory = await getGeminiChatHistory(senderPhone);
+            } catch (hErr) {
+              console.warn('[Baileys] Chat history fetch note:', hErr.message);
+            }
+          }
+          const isFirstMessage = !chatHistory || chatHistory.length === 0;
+
           // Build isolated dynamic persona & tone directive tailored for this active contact with real-time style mirroring
           const persona = resolveContactPersona(matchedContact);
-          const dynamicPrompt = buildDynamicPersonaPrompt(settings.systemPrompt, matchedContact, senderPhone, messageText, processedMedia, isAutoReplyAll);
+          const dynamicPrompt = buildDynamicPersonaPrompt(
+            settings.systemPrompt,
+            matchedContact,
+            senderPhone,
+            messageText,
+            processedMedia,
+            isAutoReplyAll,
+            settings.wasimProfile,
+            isFirstMessage
+          );
           const contactDisplayName = matchedContact?.name || matchedContact?.relationship || senderPhone;
-          if (matchedContact?.styleProfile?.hasCustomStyle) {
+          if (matchedContact?.personalAi?.enabled) {
+            console.log(`[Baileys] 💖 PERSONAL CONVERSATION AI ACTIVE for ${contactDisplayName} (Personality: ${matchedContact.personalAi.personality || 'NATURAL_WASIM'}${matchedContact.personalAi.muskanFamilyMode?.enabled ? ' | Muskan & Family Mode' : ''})`);
+          } else if (matchedContact?.styleProfile?.hasCustomStyle) {
             console.log(`[Baileys] 🧬 EXCLUSIVE CHAT STYLE ACTIVE for ${contactDisplayName} (${matchedContact.styleProfile.tone || 'Learned'})`);
           } else {
             console.log(`[Baileys] 👤 Active Contact: ${contactDisplayName} | Persona Tone: [${persona.label}]`);
@@ -933,8 +978,9 @@ async function initBaileys(forceRestart = false) {
           let routingIntent = matchedSchedule ? 'SCHEDULED_EVENT' : 'AI_COMPLEX';
 
           // 🛑 1. PROFANITY & ABUSE DETECTION INTERCEPT (Owner-Predefined Reply)
+          // NEVER intercept Personal Conversation AI contacts - Personal AI handles conversations with dignity and adab
           const isProfanityFilterActive = settings.profanityFilterEnabled ?? true;
-          if (!replyText && isProfanityFilterActive) {
+          if (!replyText && isProfanityFilterActive && !matchedContact?.personalAi?.enabled) {
             const profanityResult = detectProfanity(messageText, settings.customProfanityKeywords || []);
             if (profanityResult.hasProfanity) {
               const strikeInfo = handleProfanityStrike(senderPhone, profanityResult.detectedWord, settings, isAutoReplyAll);
@@ -1180,7 +1226,7 @@ async function initBaileys(forceRestart = false) {
           }
 
           // Message Classification & Routing (Routine vs Complex)
-          if (!replyText && !processedMedia) {
+          if (!replyText && !processedMedia && !matchedContact?.personalAi?.enabled) {
             try {
               const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
               if (classification.category === 'ROUTINE' && classification.templateReply) {
@@ -1203,13 +1249,13 @@ async function initBaileys(forceRestart = false) {
           let activeAiProvider = 'GEMINI';
           if (!replyText) {
             try {
-              const chatHistory = await getGeminiChatHistory(senderPhone);
               const routerResult = await routeAndGenerateAiReply({
                 userMessage: messageText,
                 senderPhone,
                 dynamicPrompt,
                 chatHistory,
                 mediaPayload: processedMedia,
+                isPersonalAi: isPersonalAiContact,
               });
 
               replyText = routerResult.replyText;
@@ -1260,8 +1306,8 @@ async function initBaileys(forceRestart = false) {
             }
           }
 
-          // Strictly strip kinship terms if Global Auto-Reply All is active (except for intentional profanity retaliation)
-          if (isAutoReplyAll && replyText && routingCategory !== 'PROFANITY') {
+          // Strictly strip kinship terms if Global Auto-Reply All is active (except for Personal AI and intentional profanity retaliation)
+          if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText && routingCategory !== 'PROFANITY') {
             replyText = stripKinshipTerms(replyText);
           }
 
@@ -1400,11 +1446,16 @@ async function initBaileys(forceRestart = false) {
             console.error('[Baileys] Error logging message to DB:', dbErr.message);
           }
 
-          // Atomically record to capped ChatSession history
-          try {
-            await recordMessageExchange(senderPhone, messageText, replyText);
-          } catch (histErr) {
-            console.warn('[Baileys] Error recording chat history:', histErr.message);
+          // Atomically record to capped ChatSession history (if memory enabled)
+          const shouldRecordHistory = matchedContact?.personalAi?.enabled
+            ? (matchedContact.personalAi.memoryEnabled !== false)
+            : true;
+          if (shouldRecordHistory) {
+            try {
+              await recordMessageExchange(senderPhone, messageText, replyText);
+            } catch (histErr) {
+              console.warn('[Baileys] Error recording chat history:', histErr.message);
+            }
           }
 
           // Trigger CRM Lead Tagging & Sentiment Classification asynchronously

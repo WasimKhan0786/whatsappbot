@@ -301,11 +301,21 @@ function handleProfanityStrike(senderId, detectedWord, settings = {}, isAutoRepl
   const newCount = current.count + 1;
   userStrikes.set(key, { count: newCount, lastStrikeAt: Date.now() });
 
-  // Dynamically generate mixed response using Smart Combiner
+  // Strike 1: Send warning message
+  if (newCount === 1) {
+    const warningText = settings?.profanityReplyMessage?.trim() || WARNING_MESSAGE || '⚠️ Kripya sabhya aur aadar-purvak bhasha ka prayog karein. Ashabhya bhasha yahan bilkul bardasht nahi ki jayegi.';
+    return {
+      strike: 1,
+      replyText: warningText,
+      action: 'WARNING',
+    };
+  }
+
+  // Strike 2+: Send firm, dignified reprimand
   let retaliationText = getSmartCombinedRetaliation();
 
   if (!retaliationText || typeof retaliationText !== 'string' || !retaliationText.trim()) {
-    retaliationText = `Aukat mein reh kar baat karo, samjhe?`;
+    retaliationText = `Aukat aur maryada mein reh kar baat karein, samjhe?`;
   }
 
   return {

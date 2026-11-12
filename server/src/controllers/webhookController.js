@@ -146,10 +146,13 @@ const handleTwilioWebhook = async (req, res) => {
 
     try {
       const allContacts = await WhitelistContact.find();
-      matchedContact = allContacts.find((c) => {
+      const matchingContacts = allContacts.filter((c) => {
         const cClean = normalizePhoneNumber(c.phoneNumber);
-        return cleanSender === cClean || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
+        const s10 = cleanSender.slice(-10);
+        const c10 = cClean.slice(-10);
+        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
       });
+      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
     } catch (cErr) {
       console.warn('[Twilio] Contact lookup warning:', cErr.message);
     }
@@ -287,8 +290,9 @@ const handleTwilioWebhook = async (req, res) => {
     let routingIntent = 'AI_COMPLEX';
 
     // 🛑 PROFANITY & ABUSE DETECTION INTERCEPT (Owner-Predefined Reply)
+    // NEVER intercept Personal Conversation AI contacts
     const isProfanityFilterActive = settings.profanityFilterEnabled ?? true;
-    if (isProfanityFilterActive) {
+    if (isProfanityFilterActive && !matchedContact?.personalAi?.enabled) {
       const profanityResult = detectProfanity(messageText, settings.customProfanityKeywords || []);
       if (profanityResult.hasProfanity) {
         const strikeInfo = handleProfanityStrike(sender, profanityResult.detectedWord, settings, isAutoReplyAll);
@@ -389,13 +393,16 @@ const handleTwilioWebhook = async (req, res) => {
       console.log(`🤖 [Twilio] Generating ${isAutoReplyAll ? 'respectful & peaceful ' : 'polite '}Gemini reply for ${sender}...`);
       try {
         const chatHistory = await getGeminiChatHistory(sender);
+        const isFirstMessage = !chatHistory || chatHistory.length === 0;
         const dynamicPrompt = buildDynamicPersonaPrompt(
           settings.systemPrompt,
           matchedContact,
           sender,
           messageText,
           null,
-          isAutoReplyAll
+          isAutoReplyAll,
+          settings.wasimProfile,
+          isFirstMessage
         );
 
         const routerResult = await routeAndGenerateAiReply({
@@ -430,8 +437,8 @@ const handleTwilioWebhook = async (req, res) => {
       }
     }
 
-    // Strictly sanitize kinship terms when Global Auto-Reply All is active
-    if (isAutoReplyAll && replyText) {
+    // Strictly sanitize kinship terms when Global Auto-Reply All is active (except Personal AI)
+    if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText) {
       replyText = stripKinshipTerms(replyText);
     }
 
@@ -571,10 +578,13 @@ const handleIncoming = async (req, res) => {
 
     try {
       const allContacts = await WhitelistContact.find();
-      matchedContact = allContacts.find((c) => {
+      const matchingContacts = allContacts.filter((c) => {
         const cClean = normalizePhoneNumber(c.phoneNumber);
-        return cleanSender === cClean || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
+        const s10 = cleanSender.slice(-10);
+        const c10 = cClean.slice(-10);
+        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
       });
+      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
     } catch (cErr) {
       console.warn("Webhook contact lookup warning:", cErr.message);
     }
@@ -729,8 +739,9 @@ const handleIncoming = async (req, res) => {
     let routingIntent = "AI_COMPLEX";
 
     // 🛑 PROFANITY & ABUSE DETECTION INTERCEPT (Owner-Predefined Reply)
+    // NEVER intercept Personal Conversation AI contacts
     const isProfanityFilterActive = settings.profanityFilterEnabled ?? true;
-    if (isProfanityFilterActive) {
+    if (isProfanityFilterActive && !matchedContact?.personalAi?.enabled) {
       const profanityResult = detectProfanity(messageText, settings.customProfanityKeywords || []);
       if (profanityResult.hasProfanity) {
         const strikeInfo = handleProfanityStrike(sender, profanityResult.detectedWord, settings, isAutoReplyAll);
@@ -831,13 +842,16 @@ const handleIncoming = async (req, res) => {
       console.log(`🤖 Generating ${isAutoReplyAll ? 'respectful & peaceful ' : 'polite '}Gemini reply for ${sender}...`);
       try {
         const chatHistory = await getGeminiChatHistory(sender);
+        const isFirstMessage = !chatHistory || chatHistory.length === 0;
         const dynamicPrompt = buildDynamicPersonaPrompt(
           settings.systemPrompt,
           matchedContact,
           sender,
           messageText,
           null,
-          isAutoReplyAll
+          isAutoReplyAll,
+          settings.wasimProfile,
+          isFirstMessage
         );
 
         const routerResult = await routeAndGenerateAiReply({
@@ -875,8 +889,8 @@ const handleIncoming = async (req, res) => {
       }
     }
 
-    // Strictly sanitize kinship terms when Global Auto-Reply All is active
-    if (isAutoReplyAll && replyText) {
+    // Strictly sanitize kinship terms when Global Auto-Reply All is active (except Personal AI)
+    if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText) {
       replyText = stripKinshipTerms(replyText);
     }
 

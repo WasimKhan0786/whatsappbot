@@ -35,6 +35,7 @@ const {
   testSpeechEndpoint,
   testGroupReply,
   getConnectedWhatsAppGroups,
+  sendManualMessage,
 } = require('../controllers/settingsController');
 
 const {
@@ -46,6 +47,10 @@ const {
   updateCrmTag,
   resetMessageCounter,
   setContactMessageLimit,
+  updatePersonalAiSettings,
+  togglePersonalAiTakeover,
+  getPersonalAiContactMessages,
+  clearPersonalAiContactMemory,
 } = require('../controllers/whitelistController');
 
 const { getGeminiQuota } = require('../controllers/quotaController');
@@ -64,6 +69,7 @@ router.put('/settings', updateSettings);
 router.post('/settings/reset-all-counters', resetAllMessageCounters);
 router.post('/settings/test-group-reply', testGroupReply);
 router.get('/settings/whatsapp-groups', getConnectedWhatsAppGroups);
+router.post('/messages/manual-send', sendManualMessage);
 
 // Whitelist Contacts & Relationship Management
 router.get('/whitelist', getContacts);
@@ -74,6 +80,12 @@ router.delete('/whitelist/:id/chat-style', clearChatStyle);
 router.put('/whitelist/:id/crm-tag', updateCrmTag);
 router.post('/whitelist/:id/reset-counter', resetMessageCounter);
 router.put('/whitelist/:id/message-limit', setContactMessageLimit);
+
+// Personal Conversation AI Management (VIP Whitelist Contacts Only)
+router.put('/whitelist/:id/personal-ai', updatePersonalAiSettings);
+router.post('/whitelist/:id/personal-ai/takeover', togglePersonalAiTakeover);
+router.get('/whitelist/:id/personal-ai/messages', getPersonalAiContactMessages);
+router.delete('/whitelist/:id/personal-ai/memory', clearPersonalAiContactMemory);
 
 // Message logs
 router.get('/logs', getLogs);

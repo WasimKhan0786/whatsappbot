@@ -122,6 +122,132 @@ const whitelistContactSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  // Personal Conversation AI Configuration
+  personalAi: {
+    enabled: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    // Requirement 10: Clearly identify itself as Wasim's AI assistant, never impersonate Wasim
+    identityMode: {
+      type: String,
+      enum: ['WASIM_ASSISTANT', 'WASIM_DIRECT'],
+      default: 'WASIM_ASSISTANT',
+    },
+    memoryEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    personality: {
+      type: String,
+      enum: ['NATURAL_WASIM', 'RESPECTFUL_FAMILY', 'DEEP_AFFECTIONATE', 'CALM_MATURE', 'CUSTOM'],
+      default: 'RESPECTFUL_FAMILY',
+    },
+    customPersonality: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    conversationContext: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    muskanFamilyMode: {
+      enabled: {
+        type: Boolean,
+        default: false,
+      },
+      // Requirement 1 & 8: Understand who Muskan is and her relationship history with Wasim
+      whoIsMuskan: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      relationshipHistory: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      familyRole: {
+        type: String,
+        enum: ['MUSKAN', 'MUSKAN_BROTHER', 'MUSKAN_FAMILY', 'MUTUAL_FRIEND', 'OTHER'],
+        default: 'MUSKAN',
+      },
+      // Requirement 4: Why Wasim wants to communicate with Muskan's brother and family
+      brotherCommunicationReason: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      contextNotes: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+    },
+    wasimContext: {
+      // Requirement 3: Career background and current situation
+      careerSituation: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      // Requirement 3: Education background
+      educationBackground: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      // Requirement 2: Genuine feelings, intentions and personal circumstances
+      intentionsAndFeelings: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      // Requirement 2: Personal background & family values
+      personalBackground: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      // Requirement 4: Why Wasim wants to communicate with family
+      communicationReason: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+    },
+    customInstructions: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    knowledgeBase: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    manualTakeover: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    takeoverReason: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    takeoverAt: {
+      type: Date,
+      default: null,
+    },
+    updatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
   createdAt: {
     type: Date,
     default: Date.now,

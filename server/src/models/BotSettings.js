@@ -184,6 +184,37 @@ const botSettingsSchema = new mongoose.Schema({
       isEnabled: { type: Boolean, default: true },
     },
   ],
+  wasimProfile: {
+    fullName: { type: String, default: 'Wasim Khan' },
+    careerSituation: {
+      type: String,
+      default: 'Software Engineer and Technology Professional focused on career growth, technical leadership, stability, and a prosperous future.',
+    },
+    educationBackground: {
+      type: String,
+      default: 'Computer Science & Engineering graduate with a strong educational foundation and technical problem-solving expertise.',
+    },
+    intentionsAndFeelings: {
+      type: String,
+      default: 'Genuine, respectful, and caring intentions with emotional maturity, honesty, and serious long-term life commitment.',
+    },
+    personalBackground: {
+      type: String,
+      default: 'Grounded individual from a respectable family with deep cultural values of respect, tehzeeb, honesty, family honor, and loyalty.',
+    },
+    communicationReason: {
+      type: String,
+      default: 'To establish open, respectful communication with Muskan and her family, bridging understanding with dignity and seeking family blessings.',
+    },
+    whoIsMuskan: {
+      type: String,
+      default: 'A deeply respected, special and cherished person in Wasim Khan\'s life, valued for her character, grace, and mutual relationship history.',
+    },
+    relationshipHistory: {
+      type: String,
+      default: 'A meaningful history built on mutual respect, deep care, shared understanding, and genuine emotional connection over time.',
+    },
+  },
   updatedAt: {
     type: Date,
     default: Date.now,
