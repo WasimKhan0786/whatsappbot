@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import ToggleSwitch from './ToggleSwitch';
 import {
   Users,
   UserPlus,
@@ -41,7 +42,14 @@ const COMMON_RELATIONSHIPS = [
   'Other (Custom)',
 ];
 
-export default function WhitelistManager({ onContactsUpdated }) {
+const QUICK_PERSONA_TONES = [
+  { key: 'LOVE', label: 'Love', color: 'var(--accent-pink)', bg: 'var(--accent-pink-soft)' },
+  { key: 'RESPECTFUL', label: 'Respectful', color: 'var(--accent-cyan)', bg: 'var(--accent-cyan-soft)' },
+  { key: 'ANGRY', label: 'Angry', color: 'var(--accent-rose)', bg: 'var(--accent-rose-soft)' },
+  { key: 'CASUAL', label: 'Casual', color: 'var(--accent-emerald)', bg: 'var(--accent-emerald-soft)' },
+];
+
+export default function WhitelistManager({ onContactsUpdated, settings, onUpdateSettings }) {
   const [contacts, setContacts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -54,6 +62,7 @@ export default function WhitelistManager({ onContactsUpdated }) {
   const [customRel, setCustomRel] = useState('');
   const [name, setName] = useState('');
   const [persona, setPersona] = useState('AUTO');
+  const [gender, setGender] = useState('AUTO');
   const [customToneInstructions, setCustomToneInstructions] = useState('');
   const [formMaxLimit, setFormMaxLimit] = useState(0);
   const [showFormChatSample, setShowFormChatSample] = useState(false);
@@ -150,6 +159,112 @@ export default function WhitelistManager({ onContactsUpdated }) {
     }
   };
 
+  // Toggle per-number Auto-Reply ON/OFF
+  const handleToggleAutoReply = async (contact) => {
+    const nextState = !(contact.autoReplyEnabled !== false);
+    setContacts((prev) =>
+      prev.map((c) => (c._id === contact._id ? { ...c, autoReplyEnabled: nextState } : c))
+    );
+    try {
+      const res = await fetch(`/api/whitelist/${contact._id}/auto-reply`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autoReplyEnabled: nextState }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to toggle auto-reply');
+      }
+      setSuccessMsg(`Auto-reply ${nextState ? 'ENABLED' : 'PAUSED'} for ${contact.name || contact.phoneNumber}`);
+      if (onContactsUpdated) onContactsUpdated();
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err) {
+      await fetchContacts();
+      setError('Failed to toggle auto-reply: ' + err.message);
+    }
+  };
+
+  // Toggle optional Name Addressing per contact
+  const handleToggleNameMode = async (contact) => {
+    const nextState = !(contact.useNameInReplies !== false);
+    setContacts((prev) =>
+      prev.map((c) => (c._id === contact._id ? { ...c, useNameInReplies: nextState } : c))
+    );
+    try {
+      const res = await fetch(`/api/whitelist/${contact._id}/name-mode`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useNameInReplies: nextState }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to toggle name mode');
+      }
+      setSuccessMsg(`Name in replies ${nextState ? 'ON' : 'OFF'} for ${contact.name || contact.phoneNumber}`);
+      if (onContactsUpdated) onContactsUpdated();
+      setTimeout(() => setSuccessMsg(''), 2800);
+    } catch (err) {
+      await fetchContacts();
+      setError('Failed to toggle name mode: ' + err.message);
+    }
+  };
+
+  // Update contact gender inline (AUTO / MALE / FEMALE)
+  const handleGenderChange = async (contact, nextGender) => {
+    setContacts((prev) =>
+      prev.map((c) => (c._id === contact._id ? { ...c, gender: nextGender } : c))
+    );
+    try {
+      const res = await fetch(`/api/whitelist/${contact._id}/gender`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gender: nextGender }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to update gender');
+      }
+      setSuccessMsg(`Gender set to ${nextGender} for ${contact.name || contact.phoneNumber}`);
+      if (onContactsUpdated) onContactsUpdated();
+      setTimeout(() => setSuccessMsg(''), 2800);
+    } catch (err) {
+      await fetchContacts();
+      setError('Failed to update gender: ' + err.message);
+    }
+  };
+
+  // Change contact persona tone inline (Love / Respectful / Angry / Casual)
+  const handleQuickPersonaChange = async (contact, nextTone) => {
+    setContacts((prev) =>
+      prev.map((c) =>
+        c._id === contact._id
+          ? {
+              ...c,
+              persona: nextTone,
+              personalAi: { ...(c.personalAi || {}), personality: nextTone },
+            }
+          : c
+      )
+    );
+    try {
+      const res = await fetch(`/api/whitelist/${contact._id}/persona`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ persona: nextTone }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to update persona');
+      }
+      setSuccessMsg(`Persona set to ${nextTone} for ${contact.name || contact.phoneNumber}`);
+      if (onContactsUpdated) onContactsUpdated();
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err) {
+      await fetchContacts();
+      setError('Failed to update persona: ' + err.message);
+    }
+  };
+
   // Add +5 more messages to current limit
   const handleAddMoreLimit = async (contact) => {
     const currentBase = Math.max(contact.maxMessageLimit || 0, contact.messagesSentCount || 0);
@@ -180,6 +295,7 @@ export default function WhitelistManager({ onContactsUpdated }) {
           relationship: finalRelationship,
           name: name.trim(),
           persona: persona,
+          gender: gender,
           customToneInstructions: customToneInstructions.trim(),
           rawChatSample: formChatSample.trim(),
           maxMessageLimit: Number(formMaxLimit) || 0,
@@ -196,6 +312,7 @@ export default function WhitelistManager({ onContactsUpdated }) {
       setName('');
       setCustomRel('');
       setPersona('AUTO');
+      setGender('AUTO');
       setCustomToneInstructions('');
       setFormMaxLimit(0);
       setFormChatSample('');
@@ -461,6 +578,75 @@ export default function WhitelistManager({ onContactsUpdated }) {
         </button>
       </div>
 
+      {/* Global Strict Whitelist Mode Toggle Banner */}
+      <div
+        className="pro-card"
+        style={{
+          marginTop: 16,
+          padding: '14px 18px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+          borderColor: settings?.strictWhitelistMode ? 'rgba(37, 211, 102, 0.45)' : 'var(--border-hairline)',
+          background: settings?.strictWhitelistMode
+            ? 'linear-gradient(135deg, rgba(37, 211, 102, 0.12) 0%, rgba(11, 17, 32, 0.95) 100%)'
+            : 'rgba(15, 23, 42, 0.5)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              background: settings?.strictWhitelistMode ? 'var(--accent-emerald-soft)' : 'rgba(255,255,255,0.06)',
+              color: settings?.strictWhitelistMode ? 'var(--accent-emerald)' : 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <ShieldCheck size={19} />
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                Strict Whitelist Mode
+              </span>
+              <span className={settings?.strictWhitelistMode ? 'pro-badge pro-badge-emerald' : 'pro-badge pro-badge-neutral'}>
+                {settings?.strictWhitelistMode ? 'STRICT ACTIVE' : 'OFF'}
+              </span>
+            </div>
+            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              When ON, AI replies ONLY to E.164-matched VIP contacts whose per-number Auto-Reply toggle is ON. Overrides Auto-Reply All.
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: settings?.strictWhitelistMode ? 'var(--accent-emerald)' : 'var(--text-muted)' }}>
+            {settings?.strictWhitelistMode ? 'ON' : 'OFF'}
+          </span>
+          <ToggleSwitch
+            checked={Boolean(settings?.strictWhitelistMode)}
+            disabled={!onUpdateSettings}
+            label="Toggle Strict Whitelist Mode"
+            accent="emerald"
+            onChange={(next) => {
+              if (onUpdateSettings) {
+                onUpdateSettings({
+                  strictWhitelistMode: next,
+                  ...(next ? { autoReplyAll: false } : {}),
+                });
+              }
+            }}
+          />
+        </div>
+      </div>
+
       {/* Add New Contact Form */}
       <form onSubmit={handleAdd} style={{ marginTop: 18, background: 'rgba(15, 23, 42, 0.35)', padding: 16, borderRadius: 12, border: '1px solid rgba(255, 255, 255, 0.05)' }}>
         <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#e2e8f0', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -549,12 +735,32 @@ export default function WhitelistManager({ onContactsUpdated }) {
               onChange={(e) => setPersona(e.target.value)}
             >
               <option value="AUTO">✨ Auto Detect (from Relationship / Name)</option>
-              <option value="CASUAL_SLANG">⚡ Casual with Slang (Bhai / Dost / Bros)</option>
-              <option value="ROMANTIC">💖 Romantic & Affectionate (Wife / GF / Jaan)</option>
-              <option value="RESPECTFUL">🙏 Respectful & Polite (Bhabhi / Elders)</option>
-              <option value="EMOTIONAL">🫂 Emotional & Empathetic (Supportive)</option>
-              <option value="PROFESSIONAL">💼 Professional & Courteous</option>
-              <option value="FRIENDLY">😊 Warm & Friendly Desi (Default)</option>
+              <option value="LOVE">Love (Warm, Romantic &amp; Caring — Hinglish/English)</option>
+              <option value="RESPECTFUL">Respectful (Adab, Polite &amp; Dignified — Hinglish/English)</option>
+              <option value="ANGRY">Angry (Stern, Blunt &amp; Firm — Hinglish/English)</option>
+              <option value="CASUAL">Casual (Chill, Relaxed &amp; Friendly — Hinglish/English)</option>
+              <option value="CASUAL_SLANG">Casual with Slang (Bhai / Dost / Bros)</option>
+              <option value="ROMANTIC">Romantic &amp; Affectionate (Legacy)</option>
+              <option value="EMOTIONAL">Emotional &amp; Empathetic (Supportive)</option>
+              <option value="PROFESSIONAL">Professional &amp; Courteous</option>
+              <option value="FRIENDLY">Warm &amp; Friendly Desi (Default)</option>
+            </select>
+          </div>
+
+          {/* Gender Selector for AI Grammar */}
+          <div>
+            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#cbd5e1', marginBottom: 6 }}>
+              Gender (AI Grammar Style)
+            </label>
+            <select
+              className="text-input"
+              style={{ height: 42, fontSize: '0.88rem', background: '#0f172a', color: '#f1f5f9', cursor: 'pointer' }}
+              value={gender}
+              onChange={(e) => setGender(e.target.value)}
+            >
+              <option value="AUTO">Auto Detect (Smart)</option>
+              <option value="MALE">Male (kar rahe ho / bhai)</option>
+              <option value="FEMALE">Female (kar rahi ho / ji)</option>
             </select>
           </div>
 
@@ -936,26 +1142,130 @@ export default function WhitelistManager({ onContactsUpdated }) {
                         </div>
                       </div>
 
+                      {/* Per-Number Auto-Reply Toggle + Delete */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '3px 4px 3px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(255, 255, 255, 0.03)',
+                            border: '1px solid var(--border-hairline)',
+                          }}
+                          title={c.autoReplyEnabled !== false ? 'Pause Auto-Reply for this number' : 'Enable Auto-Reply for this number'}
+                        >
+                          <span style={{ fontSize: '0.67rem', fontWeight: 700, color: c.autoReplyEnabled !== false ? 'var(--accent-emerald)' : 'var(--text-muted)' }}>
+                            {c.autoReplyEnabled !== false ? 'Auto' : 'Off'}
+                          </span>
+                          <ToggleSwitch
+                            size="sm"
+                            checked={c.autoReplyEnabled !== false}
+                            label={`Auto-reply for ${c.name || c.phoneNumber}`}
+                            accent="emerald"
+                            onChange={() => handleToggleAutoReply(c)}
+                          />
+                        </div>
+
+                        <button
+                          onClick={() => handleDelete(c._id, c.phoneNumber)}
+                          title="Delete from whitelist"
+                          style={{
+                            background: 'rgba(239, 68, 68, 0.1)',
+                            border: '1px solid rgba(239, 68, 68, 0.25)',
+                            color: '#f87171',
+                            borderRadius: 8,
+                            width: 30,
+                            height: 30,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            transition: 'all 0.2s',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                       <button
-                        onClick={() => handleDelete(c._id, c.phoneNumber)}
-                        title="Delete from whitelist"
+                        type="button"
+                        className="persona-pill-btn"
+                        onClick={() => handleToggleNameMode(c)}
+                        title="Optional: AI automatically detects saved name or introduced name and addresses the contact by name"
                         style={{
-                          background: 'rgba(239, 68, 68, 0.1)',
-                          border: '1px solid rgba(239, 68, 68, 0.25)',
-                          color: '#f87171',
-                          borderRadius: 8,
-                          width: 30,
-                          height: 30,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
+                          fontSize: '0.69rem',
+                          fontWeight: 600,
+                          padding: '3px 9px',
+                          borderRadius: 999,
                           cursor: 'pointer',
-                          transition: 'all 0.2s',
-                          flexShrink: 0,
+                          background: c.useNameInReplies !== false ? 'var(--accent-cyan-soft)' : 'rgba(255, 255, 255, 0.03)',
+                          color: c.useNameInReplies !== false ? 'var(--accent-cyan)' : 'var(--text-muted)',
+                          border: c.useNameInReplies !== false ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid var(--border-hairline)',
                         }}
                       >
-                        <Trash2 size={14} />
+                        Name: {c.useNameInReplies !== false ? 'ON' : 'OFF'}
                       </button>
+
+                      {/* Inline Gender Selector Pills (Auto / Male / Female) */}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginLeft: 4 }}>
+                        {[
+                          { key: 'AUTO', label: 'Auto', color: 'var(--text-secondary)', bg: 'rgba(255,255,255,0.08)' },
+                          { key: 'MALE', label: 'Male', color: 'var(--accent-cyan)', bg: 'var(--accent-cyan-soft)' },
+                          { key: 'FEMALE', label: 'Female', color: 'var(--accent-pink)', bg: 'var(--accent-pink-soft)' },
+                        ].map((g) => {
+                          const active = (c.gender || 'AUTO') === g.key;
+                          return (
+                            <button
+                              type="button"
+                              key={g.key}
+                              className="persona-pill-btn"
+                              onClick={() => handleGenderChange(c, g.key)}
+                              style={{
+                                fontSize: '0.66rem',
+                                fontWeight: active ? 700 : 500,
+                                padding: '2px 7px',
+                                borderRadius: 999,
+                                cursor: 'pointer',
+                                background: active ? g.bg : 'transparent',
+                                color: active ? g.color : 'var(--text-muted)',
+                                border: active ? `1px solid ${g.color}` : '1px solid var(--border-hairline)',
+                              }}
+                            >
+                              {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Quick 4-Tone Persona Selector Pills (Love / Respectful / Angry / Casual) */}
+                    <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                      {QUICK_PERSONA_TONES.map((tone) => {
+                        const isSelectedTone = pKey === tone.key || (tone.key === 'LOVE' && pKey === 'ROMANTIC') || (tone.key === 'CASUAL' && pKey === 'CASUAL_SLANG');
+                        return (
+                          <button
+                            type="button"
+                            key={tone.key}
+                            className="persona-pill-btn"
+                            onClick={() => handleQuickPersonaChange(c, tone.key)}
+                            style={{
+                              fontSize: '0.69rem',
+                              fontWeight: isSelectedTone ? 700 : 500,
+                              padding: '3px 10px',
+                              borderRadius: 999,
+                              cursor: 'pointer',
+                              background: isSelectedTone ? tone.bg : 'rgba(255, 255, 255, 0.03)',
+                              color: isSelectedTone ? tone.color : 'var(--text-secondary)',
+                              border: isSelectedTone ? `1px solid ${tone.color}` : '1px solid var(--border-hairline)',
+                              boxShadow: isSelectedTone ? `0 0 12px ${tone.bg}` : 'none',
+                            }}
+                          >
+                            {tone.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {/* Badges Row */}

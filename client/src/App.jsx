@@ -19,6 +19,9 @@ import PersonalAiManager from './components/PersonalAiManager';
 import DashboardView from './components/DashboardView';
 import ConversationsView from './components/ConversationsView';
 import AnalyticsView from './components/AnalyticsView';
+import SettingsView from './components/SettingsView';
+import PersonaTesterView from './components/PersonaTesterView';
+import StartupLoader from './components/StartupLoader';
 import CollapsibleSection from './components/CollapsibleSection';
 
 import {
@@ -47,6 +50,7 @@ import {
   Cpu,
   Activity,
   ChevronRight,
+  FlaskConical,
 } from 'lucide-react';
 
 class ErrorBoundary extends React.Component {
@@ -105,6 +109,10 @@ export default function App() {
   // Options: 'DASHBOARD' | 'WHITELIST' | 'PERSONAL_AI' | 'CONVERSATIONS' | 'ANALYTICS' | 'SETTINGS'
   const [activeTab, setActiveTab] = useState('DASHBOARD');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  // Startup Splash Loading Animation
+  const [showStartupLoader, setShowStartupLoader] = useState(true);
+  const handleLoaderComplete = useCallback(() => setShowStartupLoader(false), []);
 
   // Modals
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
@@ -227,12 +235,29 @@ export default function App() {
     }
   };
 
+  // Instant Strict Whitelist Mode master toggle handler
+  const handleToggleStrictWhitelist = async () => {
+    const nextVal = !(settings?.strictWhitelistMode ?? false);
+    setSettings((prev) =>
+      prev ? { ...prev, strictWhitelistMode: nextVal, ...(nextVal ? { autoReplyAll: false } : {}) } : prev
+    );
+    await handleUpdateSettings({
+      strictWhitelistMode: nextVal,
+      ...(nextVal ? { autoReplyAll: false } : {}),
+    });
+  };
+
   // Instant Auto-Reply All master toggle handler
   const handleToggleAutoReplyAll = async () => {
     const currentVal = settings?.autoReplyAll ?? false;
     const nextVal = !currentVal;
-    setSettings((prev) => (prev ? { ...prev, autoReplyAll: nextVal } : prev));
-    await handleUpdateSettings({ autoReplyAll: nextVal });
+    setSettings((prev) =>
+      prev ? { ...prev, autoReplyAll: nextVal, ...(nextVal ? { strictWhitelistMode: false } : {}) } : prev
+    );
+    await handleUpdateSettings({
+      autoReplyAll: nextVal,
+      ...(nextVal ? { strictWhitelistMode: false } : {}),
+    });
   };
 
   // Instant WhatsApp Group Auto-Reply toggle handler
@@ -247,6 +272,16 @@ export default function App() {
 
   return (
     <div className="studio-app-shell">
+      {showStartupLoader && (
+        <StartupLoader
+          onComplete={handleLoaderComplete}
+          isReady={serverOnline || !refreshing}
+          startPercent={10}
+          stepIntervalMs={95}
+          readyDwellMs={900}
+          exitTransitionMs={620}
+        />
+      )}
       {/* Mobile Backdrop */}
       {isMobileSidebarOpen && (
         <div className="sidebar-backdrop" onClick={() => setIsMobileSidebarOpen(false)} />
@@ -307,7 +342,9 @@ export default function App() {
         </div>
 
         {/* 6 Required Sidebar Navigation Items */}
-        <nav className="studio-sidebar-nav">
+        <nav className="studio-sidebar-nav" aria-label="Main Navigation">
+          <div className="studio-nav-section-label">Command Center</div>
+
           {/* 1. Dashboard */}
           <button
             type="button"
@@ -338,19 +375,15 @@ export default function App() {
             </div>
             {contacts.length > 0 && (
               <span
-                style={{
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  padding: '2px 7px',
-                  borderRadius: 10,
-                  background: activeTab === 'WHITELIST' ? '#25D366' : 'rgba(255, 255, 255, 0.1)',
-                  color: activeTab === 'WHITELIST' ? '#000' : '#cbd5e1',
-                }}
+                className={activeTab === 'WHITELIST' ? 'pro-badge pro-badge-emerald' : 'pro-badge pro-badge-neutral'}
+                style={{ padding: '2px 7px', fontSize: '0.68rem' }}
               >
                 {contacts.length}
               </span>
             )}
           </button>
+
+          <div className="studio-nav-section-label">AI &amp; Messaging</div>
 
           {/* 3. Personal Conversation AI */}
           <button
@@ -366,17 +399,8 @@ export default function App() {
               <span>Personal AI</span>
             </div>
             {personalAiActiveCount > 0 && (
-              <span
-                style={{
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
-                  padding: '2px 6px',
-                  borderRadius: 10,
-                  background: 'rgba(236, 72, 153, 0.25)',
-                  color: '#ec4899',
-                }}
-              >
-                💖 {personalAiActiveCount}
+              <span className="pro-badge pro-badge-pink" style={{ padding: '2px 7px', fontSize: '0.68rem' }}>
+                {personalAiActiveCount}
               </span>
             )}
           </button>
@@ -394,19 +418,30 @@ export default function App() {
               <MessagesSquare size={18} />
               <span>Conversations</span>
             </div>
-            <span
-              style={{
-                fontSize: '0.65rem',
-                fontWeight: 700,
-                padding: '2px 6px',
-                borderRadius: 8,
-                background: 'rgba(56, 189, 248, 0.15)',
-                color: '#38bdf8',
-              }}
-            >
+            <span className="pro-badge pro-badge-cyan" style={{ padding: '2px 7px', fontSize: '0.64rem' }}>
               Live
             </span>
           </button>
+
+          {/* 4b. Persona Reply Tester */}
+          <button
+            type="button"
+            className={`studio-nav-item ${activeTab === 'PERSONA_TESTER' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('PERSONA_TESTER');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="studio-nav-item-left">
+              <FlaskConical size={18} />
+              <span>Persona Tester</span>
+            </div>
+            <span className="pro-badge pro-badge-violet" style={{ padding: '2px 7px', fontSize: '0.64rem' }}>
+              Test
+            </span>
+          </button>
+
+          <div className="studio-nav-section-label">System</div>
 
           {/* 5. Analytics */}
           <button
@@ -490,6 +525,7 @@ export default function App() {
                 {activeTab === 'WHITELIST' && 'VIP Whitelist & Access Control'}
                 {activeTab === 'PERSONAL_AI' && 'Personal Conversation AI'}
                 {activeTab === 'CONVERSATIONS' && 'Live WhatsApp Conversations'}
+                {activeTab === 'PERSONA_TESTER' && 'AI Persona Reply Tester'}
                 {activeTab === 'ANALYTICS' && 'Analytics & Intelligence'}
                 {activeTab === 'SETTINGS' && 'Studio Configuration & Tools'}
               </h1>
@@ -498,6 +534,25 @@ export default function App() {
 
           {/* Quick Header Action Toggles */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {/* Strict Whitelist Mode Toggle */}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleToggleStrictWhitelist}
+              disabled={updating}
+              style={{
+                fontSize: '0.75rem',
+                padding: '5px 10px',
+                background: settings?.strictWhitelistMode ? 'var(--accent-emerald-soft)' : 'rgba(255, 255, 255, 0.05)',
+                color: settings?.strictWhitelistMode ? 'var(--accent-emerald)' : 'var(--text-secondary)',
+                borderColor: settings?.strictWhitelistMode ? 'rgba(37, 211, 102, 0.4)' : undefined,
+              }}
+              title="Strict Whitelist Mode: reply ONLY to active E.164-matched VIP contacts"
+            >
+              <ShieldCheck size={12} style={{ marginRight: 4 }} />
+              Strict: {settings?.strictWhitelistMode ? 'ON' : 'OFF'}
+            </button>
+
             {/* Auto-Reply All Toggle */}
             <button
               type="button"
@@ -611,7 +666,11 @@ export default function App() {
                 </div>
               </div>
 
-              <WhitelistManager onContactsUpdated={fetchContacts} />
+              <WhitelistManager
+                onContactsUpdated={fetchContacts}
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+              />
             </div>
           )}
 
@@ -633,6 +692,15 @@ export default function App() {
             />
           )}
 
+          {/* VIEW 4b: PERSONA REPLY TESTER */}
+          {activeTab === 'PERSONA_TESTER' && (
+            <PersonaTesterView
+              contacts={contacts}
+              onContactsUpdated={fetchContacts}
+              onRefresh={handleRefresh}
+            />
+          )}
+
           {/* VIEW 5: ANALYTICS */}
           {activeTab === 'ANALYTICS' && (
             <AnalyticsView
@@ -642,97 +710,18 @@ export default function App() {
             />
           )}
 
-          {/* VIEW 6: SETTINGS (All studio configuration modules) */}
+          {/* VIEW 6: SETTINGS (Organized tabbed & collapsible studio configuration) */}
           {activeTab === 'SETTINGS' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-              {/* WhatsApp Web Direct QR Connect */}
-              <CollapsibleSection
-                title="WhatsApp Web Direct QR Connect"
-                icon={QrCode}
-                storageKey="qr"
-                defaultOpen={true}
-                subtitle="Baileys WebSocket persistent session link and live connection status"
-              >
-                <WhatsAppWebCard />
-              </CollapsibleSection>
-
-              {/* Bot Controls & Anti-Ban Tuning */}
-              <CollapsibleSection
-                title="Master Bot Controls & Anti-Ban Tuning"
-                icon={Sliders}
-                storageKey="controls"
-                defaultOpen={true}
-                subtitle="Master bot toggle, auto-reply rules, human typing simulation, and profanity filter"
-              >
-                <BotControls
-                  settings={settings}
-                  onUpdateSettings={handleUpdateSettings}
-                  updating={updating}
-                  logs={logs}
-                  onRefresh={handleRefresh}
-                />
-              </CollapsibleSection>
-
-              {/* WhatsApp Group Auto-Reply Studio */}
-              <CollapsibleSection
-                title="WhatsApp Group Auto-Reply & Selective Targeting"
-                icon={MessagesSquare}
-                storageKey="groups"
-                defaultOpen={false}
-                subtitle="Group targeting scope, live groups fetcher, and prompt customizer"
-              >
-                <GroupManager
-                  settings={settings}
-                  onUpdateSettings={handleUpdateSettings}
-                  updating={updating}
-                  logs={logs}
-                />
-              </CollapsibleSection>
-
-              {/* Real-time GPS Location Manager */}
-              <CollapsibleSection
-                title="Real-Time GPS Location Tracking & Auto-Sharing"
-                icon={MapPin}
-                storageKey="location"
-                defaultOpen={false}
-                subtitle="Live phone GPS tracking, native WhatsApp map pins, and smart location auto-replies"
-              >
-                <LocationManager />
-              </CollapsibleSection>
-
-              {/* Smart Schedules & Proactive Outbound Bot */}
-              <CollapsibleSection
-                title="Smart Schedules & Outbound Messaging"
-                icon={Calendar}
-                storageKey="schedules"
-                defaultOpen={false}
-                subtitle="Predefined priority auto-replies and autonomous Date & Time direct WhatsApp messages"
-              >
-                <ScheduleManager />
-              </CollapsibleSection>
-
-              {/* Gemini Quota & Token Metrics */}
-              <CollapsibleSection
-                title="Gemini Quota & Token Telemetry"
-                icon={Sparkles}
-                storageKey="quota"
-                defaultOpen={false}
-                subtitle="Real-time Google Gemini API rate limits, TPM / RPM tracking, and key pool rotation"
-              >
-                <GeminiQuotaCard />
-              </CollapsibleSection>
-
-              {/* Meta Cloud API Setup Guide */}
-              <CollapsibleSection
-                title="WhatsApp Cloud API Setup Guide"
-                icon={HelpCircle}
-                storageKey="guide"
-                defaultOpen={false}
-                subtitle="Optional Meta Cloud API webhook verification credentials and endpoints"
-              >
-                <SetupGuide envStatus={envStatus} />
-              </CollapsibleSection>
-            </div>
+            <SettingsView
+              settings={settings}
+              envStatus={envStatus}
+              contacts={contacts}
+              logs={logs}
+              updating={updating}
+              onUpdateSettings={handleUpdateSettings}
+              onContactsUpdated={fetchContacts}
+              onRefresh={handleRefresh}
+            />
           )}
           </ErrorBoundary>
         </div>

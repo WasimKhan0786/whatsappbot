@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const connectDB = async () => {
   try {
     const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/whatsapp_bot';
-    console.log(`Connecting to MongoDB at ${mongoUri}...`);
+    const maskedUri = mongoUri.replace(/\/\/([^:]+):([^@]+)@/, '//***:***@');
+    console.log(`Connecting to MongoDB at ${maskedUri}...`);
     
     await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: 5000,

@@ -6,6 +6,42 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
  */
 
 const PERSONA_CONFIGS = {
+  LOVE: {
+    key: 'LOVE',
+    label: 'Love & Affectionate (Warm, Romantic & Caring)',
+    tone: 'deeply loving, romantic, tender, affectionate, and emotionally warm',
+    allowedSlang: '"Jaan", "Meri jaan", "love", "Khana khaya aapne?", "Miss kar raha hoon ❤️", "Take care my love", "Always here for you"',
+    instructions: [
+      'HINGLISH RULES: Speak with genuine warmth, romance, and tender care (e.g. "Jaan, kaise ho?", "Khana khaya? Apna khayal rakha karo ❤️", "Main hamesha aapke sath hoon").',
+      'ENGLISH RULES: Use soft, loving, reassuring, and affectionate phrasing (e.g. "I really care about you", "Hope you are doing okay, my love", "Thinking of you ❤️").',
+      'Mirror the sender language (Hinglish or English) naturally in 1-2 short, heartfelt sentences.',
+      'Use tasteful warm emojis like ❤️, 🥰, ✨, 😊 where natural. Never sound cold, dry, or robotic.',
+    ],
+  },
+  ANGRY: {
+    key: 'ANGRY',
+    label: 'Angry & Stern (Blunt, Firm & Unapologetic)',
+    tone: 'stern, blunt, visibly irritated, sharp, impatient, and firm (no vulgar slurs)',
+    allowedSlang: '"Seedhe point pe aao", "Kya problem hai?", "Time waste mat karo", "Enough already", "Seriously?", "Don\'t test my patience"',
+    instructions: [
+      'HINGLISH RULES: Reply bluntly, sharply, and firmly with irritation (e.g. "Seedhe kaam ki baat karo", "Abhi bilkul mood nahi hai bakwas ka", "Baar baar ek hi baat mat pucho", "Zyaada nautanki mat karo").',
+      'ENGLISH RULES: Reply with stern, clipped, irritated directness (e.g. "Seriously? Get to the point.", "Enough already, stop wasting my time.", "I am not in the mood for this right now.").',
+      'Mirror the sender language (Hinglish or English). Keep responses short (1-2 sharp sentences), direct, and unmistakably upset/angry.',
+      'STRICT BOUNDARY: Stay stern and firm without using vulgar profanity, obscene slurs, or threats of violence.',
+    ],
+  },
+  CASUAL: {
+    key: 'CASUAL',
+    label: 'Casual & Chill (Friendly, Relaxed & Banter)',
+    tone: 'relaxed, easygoing, humorous, everyday casual WhatsApp chat',
+    allowedSlang: '"Arre bhai", "kya scene hai", "chill maar", "sab sort hai", "bata na", "all good", "what\'s up", "no worries"',
+    instructions: [
+      'HINGLISH RULES: Chat like a real close friend on WhatsApp—relaxed, witty, natural (e.g. "Arre bhai kya scene hai?", "Chill maar, sab sort hai", "Bata na kya chal raha hai?").',
+      'ENGLISH RULES: Keep it light, breezy, friendly, and conversational (e.g. "Hey, what\'s up?", "All good here, you tell?", "No worries, sounds chill!").',
+      'Mirror the sender language (Hinglish or English). Keep replies short, natural, and punchy (1-2 sentences).',
+      'NEVER use stiff formal phrases like "Kripya" or "How may I assist you today?".',
+    ],
+  },
   CASUAL_SLANG: {
     key: 'CASUAL_SLANG',
     label: 'Casual with Slang (Bhai / Dost / Bro)',
@@ -33,14 +69,14 @@ const PERSONA_CONFIGS = {
   },
   RESPECTFUL: {
     key: 'RESPECTFUL',
-    label: 'Respectful & Polite (Bhabhi / Elders / Parents)',
-    tone: 'traditional desi etiquette, polite, respectful, warm reverence',
-    allowedSlang: '"Pranam Bhabhi ji", "Ji boliye", "Aap", "Sab theek thaak hai aap sunaiye", "Ji bilkul", "Aapka aashirwad"',
+    label: 'Respectful & Polite (Adab / Elders / Family)',
+    tone: 'deeply respectful, polite, cultured, dignified, and courteous (Tehzeeb & Adab)',
+    allowedSlang: '"Assalamu Alaikum", "Ji bilkul", "Aap", "Shukriya", "Certainly", "With due respect", "Please let me know"',
     instructions: [
-      'Strictly address using "Aap" (NEVER use "Tu" or "Tum").',
-      'Address Bhabhi respectfully as "Bhabhi ji", elders with deep Indian sanskaar and polite respect.',
-      'Keep replies dignified, helpful, well-mannered, and cheerful.',
-      'Do NOT use street slang like "bawa" or "chill maar".',
+      'HINGLISH RULES: Strictly address with respectful "Aap" (NEVER use "Tu" or street slang). Show adab, humility, and grace (e.g. "Ji bilkul, aap bataiye", "Aapka bohot shukriya", "Sab khairiyat hai?").',
+      'ENGLISH RULES: Maintain polite, courteous, dignified English (e.g. "Certainly, thank you for asking.", "With due respect, I appreciate your patience.", "Please let me know whenever it is convenient.").',
+      'Mirror the sender language (Hinglish or English). Keep replies composed, dignified, warm, and well-mannered (1-2 sentences).',
+      'Do NOT use casual street slang like "bawa", "bro", or "chill maar".',
     ],
   },
   EMOTIONAL: {
@@ -439,8 +475,28 @@ function buildPersonalAiDirective(contact, senderPhone, incomingMessage = '', wa
   // Requirement 10: Identify as Wasim's AI assistant (default: WASIM_ASSISTANT)
   const identityMode = pAi.identityMode || 'WASIM_ASSISTANT';
 
-  // 1. Resolve Personality Preset
+  // 1. Resolve Personality Preset (supports explicit 4 core tones + legacy presets)
   const personalityMap = {
+    LOVE: {
+      name: 'Love & Affectionate (Warm, Romantic & Caring)',
+      tone: 'Deeply loving, warm, tender, caring, and romantically affectionate.',
+      rules: PERSONA_CONFIGS.LOVE.instructions,
+    },
+    RESPECTFUL: {
+      name: 'Respectful & Polite (Adab, Dignity & Courtesy)',
+      tone: 'Deeply courteous, polite, cultured, dignified, respectful etiquette (Tehzeeb & Adab).',
+      rules: PERSONA_CONFIGS.RESPECTFUL.instructions,
+    },
+    ANGRY: {
+      name: 'Angry & Stern (Blunt, Firm & Unapologetic)',
+      tone: 'Stern, blunt, visibly irritated, sharp, impatient, and firm without vulgar slurs.',
+      rules: PERSONA_CONFIGS.ANGRY.instructions,
+    },
+    CASUAL: {
+      name: 'Casual & Chill (Relaxed, Friendly & Natural)',
+      tone: 'Easygoing, relaxed, humorous, natural everyday WhatsApp chat.',
+      rules: PERSONA_CONFIGS.CASUAL.instructions,
+    },
     NATURAL_WASIM: {
       name: 'Natural Wasim (Authentic, Grounded & Genuine)',
       tone: 'Grounded, warm, composed, thoughtful, calm, and authentic.',
@@ -513,7 +569,8 @@ function buildPersonalAiDirective(contact, senderPhone, incomingMessage = '', wa
     wasimProfile?.communicationReason ||
     'To establish a respectful bridge of communication with Muskan and her family, clarifying Wasim\'s genuine intentions, building mutual trust, honoring family dignity, and seeking their blessings with complete transparency.';
 
-  // 3. Dedicated Muskan & Family Mode (Requirements 1, 4, 8)
+  // 3. Dedicated Muskan & Family Mode (ONLY injected when explicitly enabled)
+  const isMuskanModeEnabled = Boolean(pAi.muskanFamilyMode?.enabled);
   const whoIsMuskan =
     pAi.muskanFamilyMode?.whoIsMuskan ||
     wasimProfile?.whoIsMuskan ||
@@ -535,7 +592,8 @@ function buildPersonalAiDirective(contact, senderPhone, incomingMessage = '', wa
   };
   const roleDesc = roleLabels[pAi.muskanFamilyMode?.familyRole] || 'Muskan / Family Circle';
 
-  const muskanSection = `
+  const muskanSection = isMuskanModeEnabled
+    ? `
 ======================================================
 [REQUIREMENT 1, 4 & 8: MUSKAN & HER FAMILY CONTEXT]:
 - Who is Muskan: ${whoIsMuskan}
@@ -550,7 +608,8 @@ CRITICAL GUIDELINES FOR MUSKAN & HER FAMILY:
 3. Family Reassurance: Ensure her family feels respected, valued, and reassured of Wasim's steady career, character, stability, and clean intentions.
 4. Active Listening: Acknowledge their perspective with patient grace. Never be defensive, impatient, or argumentative.
 ======================================================
-`;
+`
+    : '';
 
   // 4. Requirement 10: Identity as Wasim's AI Assistant (Mandatory)
   let identityDirective = '';
@@ -600,14 +659,18 @@ Directly and warmly respond to their latest message or question while maintainin
 `;
   }
 
-  // 5. Requirement 8 & 9: Strict Truthfulness, Knowledge, and Promise Guardrails
+  // 5. Strict Truthfulness, Knowledge, and Promise Guardrails
   const truthAndPromiseGuardrails = `
 ======================================================
-[REQUIREMENT 8: NEVER DENY KNOWING MUSKAN]:
+${isMuskanModeEnabled ? `[REQUIREMENT 8: NEVER DENY KNOWING MUSKAN]:
 - You MUST NEVER say "I don't know who Muskan is", "Muskan kaun hai mujhe nahi pata", or "I have no information about Muskan".
 - You have complete access to the knowledge about Muskan and her relationship with Wasim provided above. Answer questions about Muskan and Wasim naturally, respectfully, and warmly using this knowledge.
 
-[REQUIREMENT 9: STRICT FACTUAL INTEGRITY & NO PROMISES ON WASIM'S BEHALF]:
+` : `[TOPIC RESTRICTION - MUSKAN TOPIC IS OFF]:
+- Muskan & Family Mode is currently DISABLED.
+- Do NOT proactively bring up, reference, or discuss Muskan or any related family topic.
+
+`}[REQUIREMENT 9: STRICT FACTUAL INTEGRITY & NO PROMISES ON WASIM'S BEHALF]:
 - NEVER invent facts, fake milestones, or imaginary details that are not in the assigned knowledge base.
 - NEVER make binding life decisions, financial commitments, or formal promises on Wasim's behalf (such as promising exact wedding dates or legal commitments).
 - If asked for a personal promise or major decision outside the knowledge base, politely and respectfully state:
@@ -633,7 +696,17 @@ Directly and warmly respond to their latest message or question while maintainin
 `;
 
   // 6b. Absolute Zero-Abuse, High Adab & De-escalation Mandate
-  const zeroAbuseAndDignitySection = `
+  const isAngryTone = pAi.personality === 'ANGRY' || contact?.persona === 'ANGRY';
+  const zeroAbuseAndDignitySection = isAngryTone
+    ? `
+======================================================
+[ACTIVE TONE OVERRIDE: ANGRY / STERN (ZERO VULGAR SLURS)]:
+- The owner has explicitly selected the ANGRY persona for this contact.
+- Respond with clear irritation, bluntness, firmness, and sharp directness in Hinglish or English (matching the incoming message).
+- ABSOLUTE BAN: Never use vulgar profanity, obscene slurs, sexual abuse, or violent threats.
+======================================================
+`
+    : `
 ======================================================
 [MANDATORY ZERO-ABUSE & HIGH-ADAB POLICY - NEVER GIVE GAALI / NEVER RETALIATE]:
 1. ABSOLUTE BAN ON ABUSIVE LANGUAGE & GAALI:
@@ -691,7 +764,7 @@ ${greetingDirective}
 - Education Background (Req 3): ${education}
 - Genuine Feelings & Intentions (Req 2): ${intentions}
 - Personal Background & Family Values (Req 2): ${background}
-- Why Wasim Communicates with Muskan's Brother & Family (Req 4): ${communicationReason}
+${isMuskanModeEnabled ? `- Why Wasim Communicates with Muskan's Brother & Family (Req 4): ${communicationReason}\n` : ''}
 
 [BEHAVIORAL DIRECTIVES]:
 ${selectedPersonality.rules.map((r) => `- ${r}`).join('\n')}
@@ -933,10 +1006,50 @@ MANDATORY UNIVERSAL BEHAVIORAL DIRECTIVES:
 ======================================================
 `;
 
+  const resolvedName = (contact?.name || '').trim();
+  const useNameInReplies = contact?.useNameInReplies !== false;
+  const introducedName = extractIntroducedName(incomingMessage);
+  const effectiveDisplayName = resolvedName || introducedName || '';
+  const nameDirective =
+    useNameInReplies && effectiveDisplayName
+      ? `
+======================================================
+[OPTIONAL CONTACT NAME ADDRESSING DIRECTIVE]:
+- Detected Contact Name: "${effectiveDisplayName}" (${resolvedName ? 'saved in VIP Whitelist' : 'introduced in message'}).
+- Naturally address this person by their name ("${effectiveDisplayName}") where it feels warm and human (do NOT repeat the name mechanically in every sentence).
+- Match the active persona tone (${persona.key || 'FRIENDLY'}): e.g. with Respectful add "ji" when fitting; with Casual/Love use "${effectiveDisplayName}" naturally.
+======================================================
+`
+      : '';
+
+  const resolvedGender = resolveContactGender(contact, incomingMessage);
+  const genderDirective =
+    resolvedGender === 'MALE'
+      ? `
+======================================================
+[GENDER-AWARE REPLY DIRECTIVE: MALE]:
+- The contact is MALE.
+- Use natural masculine Hinglish grammar and phrasing (e.g. "aap kaise hain", "kya kar rahe ho", "aaye ho", "gaye the", "bhai" where fitting with active persona).
+- Never use feminine second-person verbs like "kar rahi ho" or "kaisi ho" for this contact.
+======================================================
+`
+      : resolvedGender === 'FEMALE'
+      ? `
+======================================================
+[GENDER-AWARE REPLY DIRECTIVE: FEMALE]:
+- The contact is FEMALE.
+- Use natural feminine Hinglish grammar and phrasing (e.g. "aap kaisi hain", "kya kar rahi ho", "aayi ho", "gayi thi", respectful tone like "ji" where fitting with active persona).
+- Never use masculine second-person verbs like "kar rahe ho", "bhai", or "bro" for this contact.
+======================================================
+`
+      : '';
+
   return [
     cleanedBasePrompt,
     dailyContextDirective,
     autoReplyAllDirective,
+    nameDirective,
+    genderDirective,
     personaDirective,
     adaptiveMirroringDirective,
     shayariDirective,
@@ -987,6 +1100,55 @@ function stripKinshipTerms(text) {
     .trim();
 }
 
+/**
+ * Detects a person's name when they introduce themselves in Hinglish or English
+ * (e.g. "mera naam Rahul hai", "my name is Priya", "I am Aman").
+ */
+function extractIntroducedName(text = '') {
+  if (!text || typeof text !== 'string') return '';
+  const patterns = [
+    /\b(?:mera naam|mera name|mai|main)\s+([A-Z][a-z]{1,20})\s+(?:hai|hoon|hu)\b/i,
+    /\b(?:my name is|i am|i'm|this is|call me)\s+([A-Z][a-z]{1,20})\b/i,
+  ];
+  const stopWords = new Set(['fine', 'good', 'okay', 'here', 'busy', 'free', 'back', 'ready', 'sorry', 'happy', 'angry', 'sad', 'late', 'coming', 'going', 'waiting', 'the', 'not', 'just', 'very', 'from', 'your', 'bhai', 'bro']);
+  for (const re of patterns) {
+    const match = text.match(re);
+    if (match && match[1]) {
+      const candidate = match[1].trim();
+      if (!stopWords.has(candidate.toLowerCase()) && candidate.length >= 2) {
+        return candidate.charAt(0).toUpperCase() + candidate.slice(1).toLowerCase();
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Resolves contact gender (explicit setting > relationship/message cues > AUTO).
+ */
+function resolveContactGender(contact, incomingMessage = '') {
+  const explicit = String(contact?.gender || 'AUTO').toUpperCase();
+  if (explicit === 'MALE' || explicit === 'FEMALE') return explicit;
+
+  const relAndName = `${contact?.relationship || ''} ${contact?.name || ''}`.toLowerCase();
+  if (/\b(wife|girlfriend|gf|sister|behen|didi|bhabhi|mother|mom|ammi|aunty|ma'am|miss|mrs|female|girl|lady)\b/i.test(relAndName)) {
+    return 'FEMALE';
+  }
+  if (/\b(husband|boyfriend|bf|brother|bhai|bhaiya|father|dad|abbu|uncle|sir|mr|male|boy|bro|dude)\b/i.test(relAndName)) {
+    return 'MALE';
+  }
+
+  const msg = String(incomingMessage || '').toLowerCase();
+  if (/\b(kar rahi hoon|ja rahi hoon|aa rahi hoon|so rahi hoon|kha rahi hoon|thak gayi|gayi thi|dekh rahi hoon|baithi hoon)\b/i.test(msg)) {
+    return 'FEMALE';
+  }
+  if (/\b(kar raha hoon|ja raha hoon|aa raha hoon|so raha hoon|kha raha hoon|thak gaya|gaya tha|dekh raha hoon|baitha hoon)\b/i.test(msg)) {
+    return 'MALE';
+  }
+
+  return 'AUTO';
+}
+
 module.exports = {
   PERSONA_CONFIGS,
   SHAYARI_CATEGORIES,
@@ -997,6 +1159,8 @@ module.exports = {
   buildDynamicPersonaPrompt,
   buildPersonalAiDirective,
   stripKinshipTerms,
+  extractIntroducedName,
+  resolveContactGender,
 };
 
 

@@ -10,6 +10,8 @@ const { classifyMessage } = require('../services/messageRoutingService');
 const { detectProfanity, handleProfanityStrike } = require('../services/profanityService');
 const { extractImagePrompt, generateHuggingFaceImage } = require('../services/huggingFaceService');
 const { buildDynamicPersonaPrompt, stripKinshipTerms } = require('../services/personaService');
+const { normalizeToE164, findMatchingWhitelistContact } = require('../utils/phoneUtils');
+const { DEFAULT_TIMING_CONFIG_SCHEMA } = require('../config/automationSystemPrompt');
 const {
   getGeminiChatHistory,
   recordMessageExchange,
@@ -118,6 +120,7 @@ const getSettings = async (req, res) => {
       settings: {
         isEnabled: settings.isEnabled,
         autoReplyAll: settings.autoReplyAll ?? false,
+        strictWhitelistMode: settings.strictWhitelistMode ?? false,
         allowedPhoneNumber: settings.allowedPhoneNumber,
         systemPrompt: settings.systemPrompt,
         humanSimulationEnabled: settings.humanSimulationEnabled ?? true,
@@ -149,6 +152,7 @@ const getSettings = async (req, res) => {
         groupQuoteOriginal: settings.groupQuoteOriginal ?? true,
         groupTargetScope: settings.groupTargetScope || 'ALL',
         targetGroups: settings.targetGroups || [],
+        timingAutomation: settings.timingAutomation || DEFAULT_TIMING_CONFIG_SCHEMA,
         activeSessionDate: getTodayDateString(),
         updatedAt: settings.updatedAt,
       },
@@ -182,6 +186,7 @@ const updateSettings = async (req, res) => {
     const {
       isEnabled,
       autoReplyAll,
+      strictWhitelistMode,
       allowedPhoneNumber,
       systemPrompt,
       humanSimulationEnabled,
@@ -213,6 +218,7 @@ const updateSettings = async (req, res) => {
       groupQuoteOriginal,
       groupTargetScope,
       targetGroups,
+      timingAutomation,
     } = req.body;
 
     const settings = await BotSettings.getSettings();
@@ -223,6 +229,16 @@ const updateSettings = async (req, res) => {
 
     if (typeof autoReplyAll === 'boolean') {
       settings.autoReplyAll = autoReplyAll;
+      if (autoReplyAll) {
+        settings.strictWhitelistMode = false;
+      }
+    }
+
+    if (typeof strictWhitelistMode === 'boolean') {
+      settings.strictWhitelistMode = strictWhitelistMode;
+      if (strictWhitelistMode) {
+        settings.autoReplyAll = false;
+      }
     }
 
     if (typeof allowedPhoneNumber === 'string') {
@@ -343,6 +359,46 @@ const updateSettings = async (req, res) => {
 
     if (typeof groupTargetScope === 'string' && ['ALL', 'SELECTED'].includes(groupTargetScope.toUpperCase())) {
       settings.groupTargetScope = groupTargetScope.toUpperCase();
+    }
+
+    if (timingAutomation && typeof timingAutomation === 'object') {
+      settings.timingAutomation = {
+        enabled: timingAutomation.enabled !== undefined ? Boolean(timingAutomation.enabled) : true,
+        delayTiers: {
+          shortMs: Math.max(1000, Math.min(10000, Number(timingAutomation.delayTiers?.shortMs) || 3000)),
+          standardMs: Math.max(2000, Math.min(15000, Number(timingAutomation.delayTiers?.standardMs) || 5000)),
+          complexMs: Math.max(5000, Math.min(30000, Number(timingAutomation.delayTiers?.complexMs) || 15000)),
+          jitterPercent: Math.max(0, Math.min(30, Number(timingAutomation.delayTiers?.jitterPercent ?? 12))),
+        },
+        typingSimulation: {
+          enabled: timingAutomation.typingSimulation?.enabled !== undefined ? Boolean(timingAutomation.typingSimulation.enabled) : true,
+          minWpm: Math.max(25, Math.min(100, Number(timingAutomation.typingSimulation?.minWpm) || 45)),
+          maxWpm: Math.max(30, Math.min(120, Number(timingAutomation.typingSimulation?.maxWpm) || 60)),
+          refreshIntervalMs: Math.max(3000, Math.min(15000, Number(timingAutomation.typingSimulation?.refreshIntervalMs) || 6000)),
+        },
+        schedule: {
+          enabled: Boolean(timingAutomation.schedule?.enabled),
+          timezone: String(timingAutomation.schedule?.timezone || 'Asia/Kolkata').trim(),
+          activeDays: Array.isArray(timingAutomation.schedule?.activeDays)
+            ? timingAutomation.schedule.activeDays.map(Number).filter((d) => d >= 0 && d <= 6)
+            : [0, 1, 2, 3, 4, 5, 6],
+          startTime: String(timingAutomation.schedule?.startTime || '09:00').trim(),
+          endTime: String(timingAutomation.schedule?.endTime || '21:00').trim(),
+          offHoursAction: timingAutomation.schedule?.offHoursAction === 'SILENT_QUEUE' ? 'SILENT_QUEUE' : 'OOO_REPLY',
+          offHoursMessage: String(timingAutomation.schedule?.offHoursMessage || DEFAULT_TIMING_CONFIG_SCHEMA.schedule.offHoursMessage).trim(),
+        },
+        holidayOverrides: Array.isArray(timingAutomation.holidayOverrides)
+          ? timingAutomation.holidayOverrides
+              .filter((h) => h && h.date)
+              .map((h) => ({
+                date: String(h.date).trim(),
+                name: String(h.name || 'Holiday').trim(),
+                mode: ['GREETING', 'SILENT_HOLD', 'NORMAL'].includes(h.mode) ? h.mode : 'GREETING',
+                message: String(h.message || '').trim(),
+                isRecurringYearly: Boolean(h.isRecurringYearly),
+              }))
+          : [],
+      };
     }
 
     if (Array.isArray(targetGroups)) {
@@ -492,18 +548,13 @@ const simulateIncoming = async (req, res) => {
       return testGroupReply(req, res);
     }
 
-    // 2. Check Allowed Phone Number & WhitelistContact Filter
-    const cleanSender = (sender || '').replace(/\D/g, '');
+    // 2. Check Allowed Phone Number & WhitelistContact Filter (E.164 normalized)
+    const normalizedSender = normalizeToE164(sender);
+    const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : (sender || '').replace(/\D/g, '');
     let matchedContact = null;
     try {
       const allContacts = await WhitelistContact.find();
-      const matchingContacts = allContacts.filter((c) => {
-        const cClean = (c.phoneNumber || '').replace(/\D/g, '');
-        const s10 = cleanSender.slice(-10);
-        const c10 = cClean.slice(-10);
-        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
-      });
-      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
+      matchedContact = findMatchingWhitelistContact(allContacts, normalizedSender || sender);
     } catch (cErr) {
       console.warn('Simulation contact lookup warning:', cErr.message);
     }
@@ -511,15 +562,16 @@ const simulateIncoming = async (req, res) => {
     const rawAllowed = settings.allowedPhoneNumber || '';
     const allowedList = rawAllowed
       .split(/[,;\n\s]+/)
-      .map((num) => num.replace(/\D/g, ''))
+      .map((num) => normalizeToE164(num).replace(/\D/g, ''))
       .filter((num) => num.length >= 7 && num !== '1234567890');
 
-    const isAutoReplyAll = Boolean(settings.autoReplyAll);
-    const isAllowed = matchedContact || allowedList.some((a) => cleanSender === a || cleanSender.endsWith(a) || a.endsWith(cleanSender));
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
+    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    const isAllowed = Boolean(matchedContact) || (!isStrictWhitelist && allowedList.some((a) => cleanSender === a || cleanSender.endsWith(a) || a.endsWith(cleanSender)));
 
-    if (!isAutoReplyAll && !isAllowed && (allowedList.length > 0 || rawAllowed.trim() !== '')) {
+    if ((isStrictWhitelist && !matchedContact) || (!isAutoReplyAll && !isAllowed && (allowedList.length > 0 || rawAllowed.trim() !== ''))) {
       const log = await MessageLog.create({
-        sender,
+        sender: normalizedSender || sender,
         messageIn: messageText,
         messageOut: '',
         status: 'IGNORED_PHONE_MISMATCH',
@@ -527,7 +579,25 @@ const simulateIncoming = async (req, res) => {
       return res.json({
         success: false,
         status: 'IGNORED_PHONE_MISMATCH',
-        message: `Phone number ${sender} is not authorized in whitelist and Auto-Reply All is OFF.`,
+        message: isStrictWhitelist
+          ? `Strict Whitelist Mode is ON: ${normalizedSender || sender} is not in VIP Whitelist.`
+          : `Phone number ${normalizedSender || sender} is not authorized in whitelist and Auto-Reply All is OFF.`,
+        log,
+      });
+    }
+
+    // Per-number Auto-Reply toggle check
+    if (matchedContact && matchedContact.autoReplyEnabled === false) {
+      const log = await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '[Skipped - Per-contact Auto-Reply is OFF]',
+        status: 'IGNORED_CONTACT_AUTO_REPLY_OFF',
+      });
+      return res.json({
+        success: false,
+        status: 'IGNORED_CONTACT_AUTO_REPLY_OFF',
+        message: `Auto-reply is paused for ${matchedContact.name || matchedContact.phoneNumber}.`,
         log,
       });
     }

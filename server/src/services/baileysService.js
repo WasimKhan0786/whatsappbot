@@ -13,6 +13,14 @@ const { generateGeminiReply } = require('./geminiService');
 const { processIncomingMedia } = require('./mediaService');
 const { checkActiveSchedule, startOutboundScheduler } = require('./scheduleService');
 const { buildDynamicPersonaPrompt, resolveContactPersona, stripKinshipTerms } = require('./personaService');
+const { normalizeToE164, findMatchingWhitelistContact } = require('../utils/phoneUtils');
+const {
+  nextSequenceToken,
+  evaluateHolidayOverride,
+  evaluateOperatingSchedule,
+  resolveResponseDelayPlan,
+  executeTypingPresencePlan,
+} = require('./automationTimingService');
 const {
   getGeminiChatHistory,
   recordMessageExchange,
@@ -536,43 +544,40 @@ async function initBaileys(forceRestart = false) {
             continue; // Group message handled! Proceed to next message
           }
 
-          const cleanSender = senderPhone.replace(/\D/g, '');
+          const normalizedSenderPhone = normalizeToE164(senderJid) || normalizeToE164(senderPhone) || senderPhone;
+          const cleanSender = normalizedSenderPhone.replace(/\D/g, '');
 
-          // Look up contact in WhitelistContact model
+          // Look up contact in WhitelistContact model using E.164 normalization
           let matchedContact = null;
           try {
             const allContacts = await WhitelistContact.find();
-            const matchingContacts = allContacts.filter((c) => {
-              const cClean = (c.phoneNumber || '').replace(/\D/g, '');
-              const s10 = cleanSender.slice(-10);
-              const c10 = cClean.slice(-10);
-              return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
-            });
-            // Prioritize contact with personalAi enabled
-            matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
+            matchedContact = findMatchingWhitelistContact(allContacts, normalizedSenderPhone);
           } catch (cErr) {
             console.warn('[Baileys] Contact lookup warning:', cErr.message);
           }
 
-          // Whitelist check: strictly only reply to selected numbers unless autoReplyAll is ON
-          const isAutoReplyAll = Boolean(settings.autoReplyAll);
+          // Strict Whitelist Mode & Per-Number Auto-Reply Gate
+          const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
+          const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
           const rawAllowed = settings.allowedPhoneNumber || '';
           const allowedList = rawAllowed
             .split(/[,;\n\s]+/)
-            .map((num) => num.replace(/\D/g, ''))
+            .map((num) => normalizeToE164(num).replace(/\D/g, ''))
             .filter((num) => num.length >= 7 && num !== '1234567890');
 
           const isAllowedByString = allowedList.some(
             (allowed) => cleanSender === allowed || cleanSender.endsWith(allowed) || allowed.endsWith(cleanSender)
           );
 
-          if (!isAutoReplyAll && !matchedContact && !isAllowedByString && (allowedList.length > 0 || rawAllowed.trim() !== '')) {
-            console.log(`[Baileys] 🔒 Message from ${senderPhone} ignored (not in selected numbers list and Auto-Reply All is OFF).`);
+          if ((isStrictWhitelist && !matchedContact) || (!isAutoReplyAll && !matchedContact && !isAllowedByString && (allowedList.length > 0 || rawAllowed.trim() !== ''))) {
+            console.log(`[Baileys] 🔒 Message from ${normalizedSenderPhone} ignored (${isStrictWhitelist ? 'Strict Whitelist Mode ON' : 'not in whitelist and Auto-Reply All is OFF'}).`);
             try {
               await MessageLog.create({
-                sender: senderPhone,
+                sender: normalizedSenderPhone,
                 messageIn: messageText,
-                messageOut: '[Silently Ignored - Sender not in whitelist]',
+                messageOut: isStrictWhitelist
+                  ? '[Silently Ignored - Strict Whitelist Mode ON]'
+                  : '[Silently Ignored - Sender not in whitelist]',
                 status: 'IGNORED_PHONE_MISMATCH',
                 metaMessageId: msg.key.id || `baileys_${Date.now()}`,
               });
@@ -580,8 +585,94 @@ async function initBaileys(forceRestart = false) {
             continue;
           }
 
+          // Per-number Auto-Reply toggle check
+          if (matchedContact && matchedContact.autoReplyEnabled === false) {
+            console.log(`[Baileys] ⏸️ Auto-reply is OFF for whitelisted contact ${matchedContact.name || normalizedSenderPhone}. Skipping AI reply.`);
+            try {
+              await MessageLog.create({
+                sender: normalizedSenderPhone,
+                messageIn: messageText,
+                messageOut: '[Skipped - Per-contact Auto-Reply is OFF]',
+                status: 'IGNORED_CONTACT_AUTO_REPLY_OFF',
+                metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+              });
+            } catch (skipErr) {}
+            continue;
+          }
+
+          // 🗓️ HOLIDAY OVERRIDE & OPERATING SCHEDULE ENFORCEMENT (Strict Precedence)
+          const timingConfig = settings.timingAutomation || {};
+          const seqToken = nextSequenceToken(normalizedSenderPhone);
+          const holidayCheck = evaluateHolidayOverride(timingConfig, new Date());
+
+          if (holidayCheck.isOverride) {
+            if (holidayCheck.mode === 'SILENT_HOLD') {
+              console.log(`[TimingEngine] 🛑 Holiday Override (${holidayCheck.holiday?.name}): SILENT_HOLD for ${normalizedSenderPhone}.`);
+              try {
+                await MessageLog.create({
+                  sender: normalizedSenderPhone,
+                  messageIn: messageText,
+                  messageOut: `[Held silently - Holiday Override: ${holidayCheck.holiday?.name || 'Holiday'}]`,
+                  status: 'HOLIDAY_HOLD',
+                  routingCategory: 'HOLIDAY_OVERRIDE',
+                  metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+                });
+              } catch (_) {}
+              continue;
+            }
+            if (holidayCheck.mode === 'GREETING' && holidayCheck.message) {
+              console.log(`[TimingEngine] 🎉 Holiday Override (${holidayCheck.holiday?.name}): Sending custom greeting to ${normalizedSenderPhone}.`);
+              await sock.sendMessage(senderJid, { text: holidayCheck.message });
+              try {
+                await MessageLog.create({
+                  sender: normalizedSenderPhone,
+                  messageIn: messageText,
+                  messageOut: holidayCheck.message,
+                  status: 'PROCESSED',
+                  routingCategory: 'HOLIDAY_OVERRIDE',
+                  routingIntent: holidayCheck.holiday?.name || 'HOLIDAY_GREETING',
+                  metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+                });
+              } catch (_) {}
+              continue;
+            }
+          } else {
+            const schedCheck = evaluateOperatingSchedule(timingConfig, new Date());
+            if (!schedCheck.isWithinWindow) {
+              if (schedCheck.action === 'SILENT_QUEUE') {
+                console.log(`[TimingEngine] 🌙 Off-hours (${schedCheck.parts.hhmm}): Queued silently for ${normalizedSenderPhone}.`);
+                try {
+                  await MessageLog.create({
+                    sender: normalizedSenderPhone,
+                    messageIn: messageText,
+                    messageOut: `[Queued silently - Off-hours (${schedCheck.parts.hhmm})]`,
+                    status: 'OFF_HOURS_QUEUED',
+                    routingCategory: 'SCHEDULE',
+                    metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+                  });
+                } catch (_) {}
+                continue;
+              }
+              if (schedCheck.action === 'OOO_REPLY' && schedCheck.message) {
+                console.log(`[TimingEngine] 🌙 Off-hours (${schedCheck.parts.hhmm}): Sending OOO reply to ${normalizedSenderPhone}.`);
+                await sock.sendMessage(senderJid, { text: schedCheck.message });
+                try {
+                  await MessageLog.create({
+                    sender: normalizedSenderPhone,
+                    messageIn: messageText,
+                    messageOut: schedCheck.message,
+                    status: 'PROCESSED',
+                    routingCategory: 'OFF_HOURS_OOO',
+                    metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+                  });
+                } catch (_) {}
+                continue;
+              }
+            }
+          }
+
           if (isAutoReplyAll && !matchedContact && !isAllowedByString) {
-            console.log(`[Baileys] 🌐 Auto-Reply All is ACTIVE: Processing incoming message from unlisted contact ${senderPhone}.`);
+            console.log(`[Baileys] 🌐 Auto-Reply All is ACTIVE: Processing incoming message from unlisted contact ${normalizedSenderPhone}.`);
           }
 
           // 📍 IF ADMIN / WASIM SENDS A LOCATION PIN VIA WHATSAPP, UPDATE BOT GPS STATE!
@@ -1311,15 +1402,31 @@ async function initBaileys(forceRestart = false) {
             replyText = stripKinshipTerms(replyText);
           }
 
-          // Dynamic Typing Speed & Rhythm Delay Calculation
-          if (isAntiBanActive) {
+          // Dynamic Timing Engine (3s/5s/15s Delay Tiers + Jitter + 45–60 WPM Typing Pulse + Race Guard)
+          if (timingConfig.enabled !== false && replyText) {
+            const delayPlan = resolveResponseDelayPlan(messageText, replyText, timingConfig, {
+              hasMedia: Boolean(processedMedia),
+            });
+            console.log(
+              `[TimingEngine] ⏱️ Tier=${delayPlan.tier} (${delayPlan.baseDelayMs}ms -> ${delayPlan.effectiveDurationMs}ms @ ${delayPlan.simulatedWpm} WPM, ${delayPlan.pulseSegments.length} pulse(s)) for ${normalizedSenderPhone}`
+            );
+            const presenceResult = await executeTypingPresencePlan(
+              sock,
+              senderJid,
+              delayPlan,
+              normalizedSenderPhone,
+              seqToken
+            );
+            if (presenceResult.abortedByNewerMessage) {
+              console.log(`[TimingEngine] ⏭️ Stale delayed reply aborted for ${normalizedSenderPhone} (newer message arrived).`);
+              continue;
+            }
+          } else if (isAntiBanActive) {
             const elapsedAiTime = Date.now() - typingStartTime;
             const replyLength = replyText?.length || 40;
-
-            // CPM formula: characters / (CPM / 60,000 ms)
             const msPerChar = 60000 / typingCPM;
             const rawTypingDuration = replyLength * msPerChar;
-            const typingJitter = Math.floor(Math.random() * 800) - 400; // ±400ms human typing variance
+            const typingJitter = Math.floor(Math.random() * 800) - 400;
             const targetTypingDuration = Math.max(minDelay, Math.min(maxDelay, Math.round(rawTypingDuration + typingJitter)));
             const remainingTypingDelay = Math.max(500, targetTypingDuration - elapsedAiTime);
 

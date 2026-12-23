@@ -1,11 +1,12 @@
 const WhitelistContact = require('../models/WhitelistContact');
 const BotSettings = require('../models/BotSettings');
 const { analyzeChatSample } = require('../services/personaService');
+const { normalizeToE164 } = require('../utils/phoneUtils');
+
+const CORE_TONES = ['LOVE', 'RESPECTFUL', 'ANGRY', 'CASUAL'];
 
 function cleanPhone(phone) {
-  if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
-  return digits ? '+' + digits : '';
+  return normalizeToE164(phone);
 }
 
 // Sync BotSettings.allowedPhoneNumber with WhitelistContact collection
@@ -79,6 +80,22 @@ async function addContact(req, res) {
       maxMessageLimit: messageLimit,
       customClosingMessage: closingMsg,
     };
+
+    if (typeof req.body.autoReplyEnabled === 'boolean') {
+      updateDoc.autoReplyEnabled = req.body.autoReplyEnabled;
+    }
+
+    if (typeof req.body.useNameInReplies === 'boolean') {
+      updateDoc.useNameInReplies = req.body.useNameInReplies;
+    }
+
+    if (['AUTO', 'MALE', 'FEMALE'].includes(String(req.body.gender || '').toUpperCase())) {
+      updateDoc.gender = String(req.body.gender).toUpperCase();
+    }
+
+    if (CORE_TONES.includes(cleanPersona)) {
+      updateDoc['personalAi.personality'] = cleanPersona;
+    }
 
     if (styleProfile) {
       updateDoc.rawChatSample = cleanChatSample;
@@ -345,6 +362,9 @@ async function updatePersonalAiSettings(req, res) {
     }
     if (personality !== undefined) {
       contact.personalAi.personality = personality;
+      if (CORE_TONES.includes(personality)) {
+        contact.persona = personality;
+      }
     }
     if (customPersonality !== undefined) {
       contact.personalAi.customPersonality = String(customPersonality).trim();
@@ -529,6 +549,122 @@ async function clearPersonalAiContactMemory(req, res) {
   }
 }
 
+// PATCH /api/whitelist/:id/auto-reply
+async function toggleContactAutoReply(req, res) {
+  try {
+    const { id } = req.params;
+    const { autoReplyEnabled } = req.body;
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'Contact not found.' });
+    }
+
+    const nextValue = typeof autoReplyEnabled === 'boolean' ? autoReplyEnabled : !(contact.autoReplyEnabled !== false);
+    contact.autoReplyEnabled = nextValue;
+    await contact.save();
+
+    res.json({
+      success: true,
+      autoReplyEnabled: nextValue,
+      message: `Auto-reply ${nextValue ? 'ENABLED' : 'PAUSED'} for ${contact.name || contact.phoneNumber}.`,
+      data: contact,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// PATCH /api/whitelist/:id/persona
+async function updateContactPersona(req, res) {
+  try {
+    const { id } = req.params;
+    const { persona } = req.body;
+
+    const allowed = ['AUTO', 'LOVE', 'RESPECTFUL', 'ANGRY', 'CASUAL', 'CASUAL_SLANG', 'ROMANTIC', 'FRIENDLY', 'EMOTIONAL', 'PROFESSIONAL', 'CUSTOM'];
+    const cleanPersona = String(persona || 'AUTO').toUpperCase().trim();
+    if (!allowed.includes(cleanPersona)) {
+      return res.status(400).json({ success: false, error: `Invalid persona tone: ${cleanPersona}` });
+    }
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'Contact not found.' });
+    }
+
+    contact.persona = cleanPersona;
+    if (CORE_TONES.includes(cleanPersona)) {
+      if (!contact.personalAi) contact.personalAi = {};
+      contact.personalAi.personality = cleanPersona;
+      contact.personalAi.updatedAt = new Date();
+    }
+    await contact.save();
+
+    res.json({
+      success: true,
+      persona: cleanPersona,
+      message: `Persona updated to [${cleanPersona}] for ${contact.name || contact.phoneNumber}.`,
+      data: contact,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// PATCH /api/whitelist/:id/name-mode
+async function toggleContactNameMode(req, res) {
+  try {
+    const { id } = req.params;
+    const { useNameInReplies } = req.body;
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'Contact not found.' });
+    }
+
+    const nextValue = typeof useNameInReplies === 'boolean' ? useNameInReplies : !(contact.useNameInReplies !== false);
+    contact.useNameInReplies = nextValue;
+    await contact.save();
+
+    res.json({
+      success: true,
+      useNameInReplies: nextValue,
+      message: `Name addressing ${nextValue ? 'ENABLED' : 'OFF'} for ${contact.name || contact.phoneNumber}.`,
+      data: contact,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+// PATCH /api/whitelist/:id/gender
+async function updateContactGender(req, res) {
+  try {
+    const { id } = req.params;
+    const nextGender = String(req.body.gender || 'AUTO').toUpperCase().trim();
+    if (!['AUTO', 'MALE', 'FEMALE'].includes(nextGender)) {
+      return res.status(400).json({ success: false, error: 'Gender must be AUTO, MALE, or FEMALE.' });
+    }
+
+    const contact = await WhitelistContact.findById(id);
+    if (!contact) {
+      return res.status(404).json({ success: false, error: 'Contact not found.' });
+    }
+
+    contact.gender = nextGender;
+    await contact.save();
+
+    res.json({
+      success: true,
+      gender: nextGender,
+      message: `Gender set to [${nextGender}] for ${contact.name || contact.phoneNumber}.`,
+      data: contact,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
 module.exports = {
   getContacts,
   addContact,
@@ -543,5 +679,9 @@ module.exports = {
   togglePersonalAiTakeover,
   getPersonalAiContactMessages,
   clearPersonalAiContactMemory,
+  toggleContactAutoReply,
+  updateContactPersona,
+  toggleContactNameMode,
+  updateContactGender,
 };
 

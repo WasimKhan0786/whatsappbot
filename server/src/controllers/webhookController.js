@@ -22,6 +22,7 @@ const {
 } = require("../services/chatHistoryService");
 const { processGameTurn } = require("../services/gameService");
 const { buildDynamicPersonaPrompt, stripKinshipTerms } = require("../services/personaService");
+const { normalizeToE164, findMatchingWhitelistContact } = require("../utils/phoneUtils");
 const {
   validateTwilioSignature,
   buildTwimlMessageResponse,
@@ -139,41 +140,37 @@ const handleTwilioWebhook = async (req, res) => {
       return res.type('text/xml').send(buildTwimlEmptyResponse());
     }
 
-    // 5. Phone Number Filter & Auto-Reply All
-    const isAutoReplyAll = Boolean(settings.autoReplyAll);
-    const cleanSender = normalizePhoneNumber(sender);
+    // 5. Phone Number Filter, Strict Whitelist Mode & Per-Contact Auto-Reply
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
+    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    const normalizedSender = normalizeToE164(sender);
+    const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
 
     try {
       const allContacts = await WhitelistContact.find();
-      const matchingContacts = allContacts.filter((c) => {
-        const cClean = normalizePhoneNumber(c.phoneNumber);
-        const s10 = cleanSender.slice(-10);
-        const c10 = cClean.slice(-10);
-        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
-      });
-      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
+      matchedContact = findMatchingWhitelistContact(allContacts, normalizedSender || sender);
     } catch (cErr) {
       console.warn('[Twilio] Contact lookup warning:', cErr.message);
     }
 
-    if (!isAutoReplyAll) {
+    if (isStrictWhitelist || !isAutoReplyAll) {
       const rawAllowed = settings.allowedPhoneNumber || '';
       const allowedList = rawAllowed
         .split(/[,;\n\s]+/)
-        .map((num) => num.replace(/\D/g, ''))
+        .map((num) => normalizeToE164(num).replace(/\D/g, ''))
         .filter((num) => num.length >= 7 && num !== '1234567890');
 
-      const isAllowedByString = allowedList.some(
+      const isAllowedByString = !isStrictWhitelist && allowedList.some(
         (allowed) => cleanSender === allowed || cleanSender.endsWith(allowed) || allowed.endsWith(cleanSender)
       );
 
-      const isAllowed = matchedContact || isAllowedByString;
+      const isAllowed = Boolean(matchedContact) || isAllowedByString;
 
-      if (!isAllowed && (allowedList.length > 0 || rawAllowed.trim() !== '')) {
-        console.log(`🚫 [Twilio] Phone Filter: Sender ${sender} is not in whitelist and Auto-Reply All is OFF.`);
+      if (!isAllowed && (isStrictWhitelist || allowedList.length > 0 || rawAllowed.trim() !== '')) {
+        console.log(`🚫 [Twilio] Phone Filter: Sender ${normalizedSender || sender} ignored (${isStrictWhitelist ? 'Strict Whitelist ON' : 'not in whitelist'}).`);
         await MessageLog.create({
-          sender,
+          sender: normalizedSender || sender,
           messageIn: messageText,
           messageOut: '',
           status: 'IGNORED_PHONE_MISMATCH',
@@ -181,6 +178,18 @@ const handleTwilioWebhook = async (req, res) => {
         });
         return res.type('text/xml').send(buildTwimlEmptyResponse());
       }
+    }
+
+    if (matchedContact && matchedContact.autoReplyEnabled === false) {
+      console.log(`⏸️ [Twilio] Auto-reply is OFF for ${matchedContact.name || normalizedSender}. Skipping.`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '[Skipped - Per-contact Auto-Reply is OFF]',
+        status: 'IGNORED_CONTACT_AUTO_REPLY_OFF',
+        metaMessageId: messageId,
+      });
+      return res.type('text/xml').send(buildTwimlEmptyResponse());
     }
 
     if (isAutoReplyAll) {
@@ -571,43 +580,39 @@ const handleIncoming = async (req, res) => {
       return res.status(200).json({ status: "bot_disabled" });
     }
 
-    // 2. Phone Number Filter: Process only from selected allowed phone numbers unless autoReplyAll is enabled
-    const isAutoReplyAll = Boolean(settings.autoReplyAll);
-    const cleanSender = normalizePhoneNumber(sender);
+    // 2. Phone Number Filter, Strict Whitelist Mode & Per-Contact Auto-Reply
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
+    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    const normalizedSender = normalizeToE164(sender);
+    const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
 
     try {
       const allContacts = await WhitelistContact.find();
-      const matchingContacts = allContacts.filter((c) => {
-        const cClean = normalizePhoneNumber(c.phoneNumber);
-        const s10 = cleanSender.slice(-10);
-        const c10 = cClean.slice(-10);
-        return cleanSender === cClean || (s10.length === 10 && s10 === c10) || cleanSender.endsWith(cClean) || cClean.endsWith(cleanSender);
-      });
-      matchedContact = matchingContacts.find((c) => c.personalAi?.enabled) || matchingContacts[0] || null;
+      matchedContact = findMatchingWhitelistContact(allContacts, normalizedSender || sender);
     } catch (cErr) {
       console.warn("Webhook contact lookup warning:", cErr.message);
     }
 
-    if (!isAutoReplyAll) {
+    if (isStrictWhitelist || !isAutoReplyAll) {
       const rawAllowed = settings.allowedPhoneNumber || '';
       const allowedList = rawAllowed
         .split(/[,;\n\s]+/)
-        .map((num) => num.replace(/\D/g, ''))
+        .map((num) => normalizeToE164(num).replace(/\D/g, ''))
         .filter((num) => num.length >= 7 && num !== '1234567890');
 
-      const isAllowedByString = allowedList.some(
+      const isAllowedByString = !isStrictWhitelist && allowedList.some(
         (allowed) => cleanSender === allowed || cleanSender.endsWith(allowed) || allowed.endsWith(cleanSender)
       );
 
-      const isAllowed = matchedContact || isAllowedByString;
+      const isAllowed = Boolean(matchedContact) || isAllowedByString;
 
-      if (!isAllowed && (allowedList.length > 0 || rawAllowed.trim() !== '')) {
+      if (!isAllowed && (isStrictWhitelist || allowedList.length > 0 || rawAllowed.trim() !== '')) {
         console.log(
-          `🚫 Phone Filter: Sender ${sender} is not in your selected allowed numbers list and Auto-Reply All is OFF. Message filtered.`
+          `🚫 Phone Filter: Sender ${normalizedSender || sender} ignored (${isStrictWhitelist ? 'Strict Whitelist ON' : 'not in whitelist'}).`
         );
         await MessageLog.create({
-          sender,
+          sender: normalizedSender || sender,
           messageIn: messageText,
           messageOut: '',
           status: 'IGNORED_PHONE_MISMATCH',
@@ -615,6 +620,18 @@ const handleIncoming = async (req, res) => {
         });
         return res.status(200).json({ status: 'ignored_phone_mismatch' });
       }
+    }
+
+    if (matchedContact && matchedContact.autoReplyEnabled === false) {
+      console.log(`⏸️ [Meta] Auto-reply is OFF for ${matchedContact.name || normalizedSender}. Skipping.`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '[Skipped - Per-contact Auto-Reply is OFF]',
+        status: 'IGNORED_CONTACT_AUTO_REPLY_OFF',
+        metaMessageId: messageId,
+      });
+      return res.status(200).json({ status: 'ignored_contact_auto_reply_off' });
     }
 
     if (isAutoReplyAll) {

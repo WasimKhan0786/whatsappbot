@@ -51,6 +51,10 @@ const {
   togglePersonalAiTakeover,
   getPersonalAiContactMessages,
   clearPersonalAiContactMemory,
+  toggleContactAutoReply,
+  updateContactPersona,
+  toggleContactNameMode,
+  updateContactGender,
 } = require('../controllers/whitelistController');
 
 const { getGeminiQuota } = require('../controllers/quotaController');
@@ -80,6 +84,10 @@ router.delete('/whitelist/:id/chat-style', clearChatStyle);
 router.put('/whitelist/:id/crm-tag', updateCrmTag);
 router.post('/whitelist/:id/reset-counter', resetMessageCounter);
 router.put('/whitelist/:id/message-limit', setContactMessageLimit);
+router.patch('/whitelist/:id/auto-reply', toggleContactAutoReply);
+router.patch('/whitelist/:id/persona', updateContactPersona);
+router.patch('/whitelist/:id/name-mode', toggleContactNameMode);
+router.patch('/whitelist/:id/gender', updateContactGender);
 
 // Personal Conversation AI Management (VIP Whitelist Contacts Only)
 router.put('/whitelist/:id/personal-ai', updatePersonalAiSettings);

@@ -16,6 +16,14 @@ const botSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  strictWhitelistMode: {
+    type: Boolean,
+    default: false,
+  },
+  addressByNameEnabled: {
+    type: Boolean,
+    default: true,
+  },
   allowedPhoneNumber: {
     type: String,
     default: '+1234567890',
@@ -214,6 +222,42 @@ const botSettingsSchema = new mongoose.Schema({
       type: String,
       default: 'A meaningful history built on mutual respect, deep care, shared understanding, and genuine emotional connection over time.',
     },
+  },
+  timingAutomation: {
+    enabled: { type: Boolean, default: true },
+    delayTiers: {
+      shortMs: { type: Number, default: 3000 },
+      standardMs: { type: Number, default: 5000 },
+      complexMs: { type: Number, default: 15000 },
+      jitterPercent: { type: Number, default: 12 },
+    },
+    typingSimulation: {
+      enabled: { type: Boolean, default: true },
+      minWpm: { type: Number, default: 45 },
+      maxWpm: { type: Number, default: 60 },
+      refreshIntervalMs: { type: Number, default: 6000 },
+    },
+    schedule: {
+      enabled: { type: Boolean, default: false },
+      timezone: { type: String, default: 'Asia/Kolkata' },
+      activeDays: { type: [Number], default: [0, 1, 2, 3, 4, 5, 6] },
+      startTime: { type: String, default: '09:00' },
+      endTime: { type: String, default: '21:00' },
+      offHoursAction: { type: String, enum: ['OOO_REPLY', 'SILENT_QUEUE'], default: 'OOO_REPLY' },
+      offHoursMessage: {
+        type: String,
+        default: 'Thank you for messaging! We are currently outside operating hours (09:00–21:00). Your message has been queued and we will respond when business hours resume.',
+      },
+    },
+    holidayOverrides: [
+      {
+        date: { type: String, required: true }, // YYYY-MM-DD or MM-DD when recurring
+        name: { type: String, default: 'Holiday' },
+        mode: { type: String, enum: ['GREETING', 'SILENT_HOLD', 'NORMAL'], default: 'GREETING' },
+        message: { type: String, default: '' },
+        isRecurringYearly: { type: Boolean, default: false },
+      },
+    ],
   },
   updatedAt: {
     type: Date,

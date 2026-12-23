@@ -20,9 +20,23 @@ const whitelistContactSchema = new mongoose.Schema({
   },
   persona: {
     type: String,
-    enum: ['AUTO', 'CASUAL_SLANG', 'ROMANTIC', 'RESPECTFUL', 'FRIENDLY', 'EMOTIONAL', 'PROFESSIONAL', 'CUSTOM'],
+    enum: ['AUTO', 'LOVE', 'RESPECTFUL', 'ANGRY', 'CASUAL', 'CASUAL_SLANG', 'ROMANTIC', 'FRIENDLY', 'EMOTIONAL', 'PROFESSIONAL', 'CUSTOM'],
     default: 'AUTO',
     index: true,
+  },
+  autoReplyEnabled: {
+    type: Boolean,
+    default: true,
+    index: true,
+  },
+  useNameInReplies: {
+    type: Boolean,
+    default: true,
+  },
+  gender: {
+    type: String,
+    enum: ['AUTO', 'MALE', 'FEMALE'],
+    default: 'AUTO',
   },
   customToneInstructions: {
     type: String,
@@ -141,8 +155,8 @@ const whitelistContactSchema = new mongoose.Schema({
     },
     personality: {
       type: String,
-      enum: ['NATURAL_WASIM', 'RESPECTFUL_FAMILY', 'DEEP_AFFECTIONATE', 'CALM_MATURE', 'CUSTOM'],
-      default: 'RESPECTFUL_FAMILY',
+      enum: ['LOVE', 'RESPECTFUL', 'ANGRY', 'CASUAL', 'NATURAL_WASIM', 'RESPECTFUL_FAMILY', 'DEEP_AFFECTIONATE', 'CALM_MATURE', 'CUSTOM'],
+      default: 'RESPECTFUL',
     },
     customPersonality: {
       type: String,
