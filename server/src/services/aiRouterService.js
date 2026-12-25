@@ -1,6 +1,7 @@
 const { generateGeminiReply } = require('./geminiService');
 const { generateGroqReply, isGroqAvailable } = require('./groqService');
 const { generateCloudflareReply } = require('./cloudflareAiService');
+const { runHuggingFaceTask, isHfAvailable } = require('./huggingFaceAiService');
 const { queryRelevantHistory, formatSemanticContextForPrompt } = require('./pineconeService');
 const { fetchCurrentWeather, extractWeatherQuery } = require('./weatherService');
 const { searchWebLive, extractLiveSearchQuery } = require('./webSearchService');
@@ -88,17 +89,29 @@ async function routeAndGenerateAiReply({
     }
   } catch (wErr) {}
 
-  // 1c. Live AI Web Search Grounding (Tavily + Serper)
+  // 1c. Live AI Web Search Grounding (Serper Google -> Tavily AI -> Google Custom Search)
+  let liveSearchUsed = false;
+  let liveSearchProvider = null;
+  let liveSearchReason = null;
   try {
     const searchExtraction = extractLiveSearchQuery(userMessage);
     if (searchExtraction.isSearchRequest && searchExtraction.query) {
+      console.log(`[AI Router] 🌐 Live search triggered [${searchExtraction.reason}] for: "${searchExtraction.query}"`);
       const liveSearch = await searchWebLive(searchExtraction.query);
       if (liveSearch.success) {
-        const topSnippets = liveSearch.results.map((r) => `${r.title}: ${r.snippet}`).join(' | ');
-        semanticContext = `${semanticContext}\n\n[VERIFIED LIVE WEB SEARCH for "${searchExtraction.query}"]: Direct Answer: "${liveSearch.answer || 'N/A'}". Web Updates: ${topSnippets}. Use this fresh verified web data to answer!`;
+        liveSearchUsed = true;
+        liveSearchProvider = liveSearch.provider;
+        liveSearchReason = searchExtraction.reason;
+        const topSnippets = liveSearch.results
+          .slice(0, 4)
+          .map((r, i) => `${i + 1}. ${r.title} — ${r.snippet} (${r.url})`)
+          .join('\n');
+        semanticContext = `${semanticContext}\n\n[VERIFIED REAL-TIME WEB SEARCH (${liveSearch.provider} | ${searchExtraction.reason}) for "${searchExtraction.query}"]:\nDirect Answer: ${liveSearch.answer || 'See top results below.'}\nTop Sources:\n${topSnippets}\nINSTRUCTION: Answer naturally using ONLY these verified live search facts. Do NOT say you don't have real-time access when data is provided above.`;
       }
     }
-  } catch (searchErr) {}
+  } catch (searchErr) {
+    console.warn('[AI Router] Live web search grounding note:', searchErr.message);
+  }
 
   // 1d. Financial Market & Crypto Grounding
   try {
@@ -155,6 +168,25 @@ async function routeAndGenerateAiReply({
         console.warn('[AI Router] Cloudflare Workers AI attempt note:', cfErr.message);
       }
     }
+
+    // Tertiary dynamic fallback: Hugging Face (Llama / Mistral / Summarization)
+    if (!replyText && isHfAvailable()) {
+      try {
+        console.log(`[AI Router] 🤗 Routing query to Hugging Face dynamic model pipeline...`);
+        const hfResult = await runHuggingFaceTask({
+          text: userMessage,
+          sender: targetSender,
+          systemPrompt: dynamicPrompt,
+          chatHistory,
+        });
+        if (hfResult?.success && hfResult.output) {
+          replyText = hfResult.output;
+          chosenProvider = hfResult.provider;
+        }
+      } catch (hfErr) {
+        console.warn('[AI Router] Hugging Face attempt note:', hfErr.message);
+      }
+    }
   }
 
   // 4. Complex Reasoning, Multilingual Depth, or Fallback -> Google Gemini
@@ -174,6 +206,9 @@ async function routeAndGenerateAiReply({
     replyText,
     provider: chosenProvider,
     pineconeMatchesCount: pineconeMatches.length,
+    liveSearchUsed,
+    liveSearchProvider,
+    liveSearchReason,
   };
 }
 

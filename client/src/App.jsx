@@ -21,6 +21,7 @@ import ConversationsView from './components/ConversationsView';
 import AnalyticsView from './components/AnalyticsView';
 import SettingsView from './components/SettingsView';
 import PersonaTesterView from './components/PersonaTesterView';
+import ApiTelemetryView from './components/ApiTelemetryView';
 import StartupLoader from './components/StartupLoader';
 import CollapsibleSection from './components/CollapsibleSection';
 
@@ -51,6 +52,7 @@ import {
   Activity,
   ChevronRight,
   FlaskConical,
+  KeyRound,
 } from 'lucide-react';
 
 class ErrorBoundary extends React.Component {
@@ -488,6 +490,24 @@ export default function App() {
             </div>
           </button>
 
+          {/* 5b. API & Telemetry */}
+          <button
+            type="button"
+            className={`studio-nav-item ${activeTab === 'API_TELEMETRY' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('API_TELEMETRY');
+              setIsMobileSidebarOpen(false);
+            }}
+          >
+            <div className="studio-nav-item-left">
+              <KeyRound size={18} />
+              <span>API & Telemetry</span>
+            </div>
+            <span className="pro-badge pro-badge-emerald" style={{ padding: '2px 7px', fontSize: '0.64rem' }}>
+              Live
+            </span>
+          </button>
+
           {/* 6. Settings */}
           <button
             type="button"
@@ -557,6 +577,7 @@ export default function App() {
                 {activeTab === 'CONVERSATIONS' && 'Live WhatsApp Conversations'}
                 {activeTab === 'PERSONA_TESTER' && 'AI Persona Reply Tester'}
                 {activeTab === 'ANALYTICS' && 'Analytics & Intelligence'}
+                {activeTab === 'API_TELEMETRY' && 'API Management & Telemetry'}
                 {activeTab === 'SETTINGS' && 'Studio Configuration & Tools'}
               </h1>
             </div>
@@ -705,6 +726,11 @@ export default function App() {
               contacts={contacts}
               logs={logs}
             />
+          )}
+
+          {/* VIEW 5b: API MANAGEMENT & TELEMETRY */}
+          {activeTab === 'API_TELEMETRY' && (
+            <ApiTelemetryView onEnvUpdated={handleRefresh} />
           )}
 
           {/* VIEW 6: SETTINGS (Organized tabbed & collapsible studio configuration) */}

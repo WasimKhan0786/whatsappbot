@@ -95,6 +95,32 @@ async function searchWebLive(query, options = {}) {
     }
   }
 
+  // 3. Google Custom Search API fallback (if configured & primary providers returned nothing)
+  const googleKey = process.env.GOOGLE_SEARCH_API_KEY;
+  const googleCx = process.env.GOOGLE_SEARCH_CX;
+  if (!directAnswer && searchResults.length === 0 && googleKey && googleCx && !googleKey.includes('your_')) {
+    try {
+      console.log(`[Web Search] 🔎 Falling back to Google Custom Search for: "${cleanQuery}"...`);
+      const gResp = await axios.get('https://www.googleapis.com/customsearch/v1', {
+        params: { key: googleKey.trim(), cx: googleCx.trim(), q: cleanQuery, num: 4 },
+        timeout: 10000,
+      });
+      const items = gResp.data?.items || [];
+      for (const item of items.slice(0, 4)) {
+        searchResults.push({
+          title: item.title,
+          url: item.link,
+          snippet: item.snippet,
+        });
+      }
+      if (searchResults.length > 0) {
+        primaryProvider = 'GOOGLE_CUSTOM_SEARCH';
+      }
+    } catch (googleErr) {
+      console.warn(`[Web Search] Google Custom Search error:`, googleErr.message);
+    }
+  }
+
   const success = Boolean(directAnswer || searchResults.length > 0);
   return {
     success,
@@ -105,33 +131,59 @@ async function searchWebLive(query, options = {}) {
 }
 
 /**
- * Extracts live search intent from user message
+ * Detects whether a message requires real-time web data (current events, movie box office,
+ * prices, live scores, officeholders, or post-training-cutoff facts) and extracts the search query.
  * @param {string} text
- * @returns {{ isSearchRequest: boolean, query: string }}
+ * @returns {{ isSearchRequest: boolean, query: string, reason: string }}
  */
 function extractLiveSearchQuery(text) {
-  if (!text || typeof text !== 'string') return { isSearchRequest: false, query: '' };
+  if (!text || typeof text !== 'string') return { isSearchRequest: false, query: '', reason: '' };
 
   const trimmed = text.trim();
+  if (trimmed.length < 4) return { isSearchRequest: false, query: '', reason: '' };
 
-  // Explicit search prefixes: "search ...", "google ...", "tavily ..."
-  const explicitMatch = trimmed.match(/^(?:search|google|find|tavily)\s+(?:for\s+)?(.+)/i);
+  // Guard: skip pure greetings / casual small talk / personal banter
+  if (/^(?:hi|hello|hey|hii+|salam|assalam|namaste|ok|okay|haan|han|hm+|yes|no|nahi|thanks|shukriya|bye|good\s+(?:morning|night|evening|afternoon)|kaise\s+ho|kya\s+haal|what'?s\s+up|love\s+you|miss\s+you)[.!? ]*$/i.test(trimmed)) {
+    return { isSearchRequest: false, query: '', reason: '' };
+  }
+
+  // 1. Explicit search prefixes: "search ...", "google ...", "find ...", "lookup ...", "tavily ..."
+  const explicitMatch = trimmed.match(/^(?:search|google|find|lookup|look\s+up|tavily)\s+(?:for\s+|about\s+)?(.+)/i);
   if (explicitMatch && explicitMatch[1]) {
-    return { isSearchRequest: true, query: explicitMatch[1].trim() };
+    return { isSearchRequest: true, query: explicitMatch[1].trim(), reason: 'EXPLICIT' };
   }
 
-  // Live cricket, sports, current events
-  const sportsMatch = trimmed.match(/\b(cricket score|match score|live score|score kya hai|aaj ka match|ipl score|t20 score)\b/i);
-  if (sportsMatch) {
-    return { isSearchRequest: true, query: trimmed };
+  // 2. Movie collections, box office, OTT release, reviews & entertainment facts
+  if (/\b(box\s*office|collection|kamayi|worldwide\s+gross|hit\s+or\s+flop|verdict|release\s+date|ott\s+release|netflix\s+release|prime\s+release|theatre|theater|imdb|rotten\s+tomatoes|movie\s+review|film\s+review|upcoming\s+movie|latest\s+movie|trailer\s+release|cast\s+of|who\s+directed)\b/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'MOVIE_BOX_OFFICE' };
   }
 
-  // Current affairs or news lookup
-  if (/\b(today news|trending news|aaj ki khabar|breaking news)\b/i.test(trimmed) && trimmed.length < 50) {
-    return { isSearchRequest: true, query: trimmed };
+  // 3. Live cricket, sports, scores, matches & schedules
+  if (/\b(cricket\s+score|match\s+score|live\s+score|score\s+kya\s+hai|aaj\s+ka\s+match|ipl|t20|odi|test\s+match|world\s+cup|fifa|champions\s+league|f1|wwe|points\s+table|match\s+result|who\s+won|kisne\s+jeeta)\b/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'SPORTS_LIVE' };
   }
 
-  return { isSearchRequest: false, query: '' };
+  // 4. Current events, news, trending & recent year facts (2025/2026/2027)
+  if (/\b(today\s+news|trending|aaj\s+ki\s+khabar|breaking\s+news|latest\s+news|current\s+affairs|latest\s+update|recent\s+update|aaj\s+kya\s+hua|abhi\s+kya\s+hua|happening\s+now|right\s+now|election\s+result|chunav|winner\s+of|2025|2026|2027)\b/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'CURRENT_EVENTS' };
+  }
+
+  // 5. Real-time prices, rates, specs, launch dates & rankings
+  if (/\b(price\s+in\s+india|price\s+today|rate\s+today|cost\s+of|kitne\s+ka\s+hai|gold\s+rate|silver\s+rate|petrol\s+rate|diesel\s+rate|iphone\s+\d+|net\s+worth|current\s+ranking|latest\s+version|launch\s+date)\b/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'LIVE_FACT_PRICE' };
+  }
+
+  // 6. Current officeholders / time-sensitive factual questions
+  if (/\b(current\s+(?:ceo|pm|prime\s+minister|president|cm|chief\s+minister|coach|captain|owner|chairman|director)|who\s+is\s+the\s+(?:current|new|present)|abhi\s+kaun\s+hai|naye\s+(?:ceo|pm|cm|captain|coach))\b/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'CURRENT_FACT' };
+  }
+
+  // 7. Generic "latest / current / today / news" + question indicator
+  if (/\b(latest|current|today|taaza|recent|newest)\b/i.test(trimmed) && /\?|kya|kaun|kitna|kitne|kab|kahan|when|who|what|how\s+much|which/i.test(trimmed)) {
+    return { isSearchRequest: true, query: trimmed, reason: 'TIME_SENSITIVE_QUERY' };
+  }
+
+  return { isSearchRequest: false, query: '', reason: '' };
 }
 
 /**

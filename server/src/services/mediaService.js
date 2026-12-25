@@ -212,25 +212,60 @@ async function processIncomingMedia({ buffer, mimeType, filename = '', caption =
   const isPdf = mimeType.includes('pdf') || (filename && filename.toLowerCase().endsWith('.pdf'));
   const isImage = mimeType.startsWith('image/');
   const isAudio = mimeType.startsWith('audio/') || (filename && /\.(ogg|opus|mp3|m4a|wav|aac)$/i.test(filename));
+  const isTextDocument =
+    mimeType.startsWith('text/') ||
+    /json|xml|csv|javascript/i.test(mimeType) ||
+    (filename && /\.(txt|csv|md|json|log|xml|html|htm|yaml|yml|js|py|ts)$/i.test(filename));
 
   console.log(`[MediaService] 📦 Processing incoming media: ${mimeType} (${(buffer.length / 1024).toFixed(1)} KB), caption: "${caption}"`);
 
-  // 1. Handle PDF Documents
+  // 1. Handle PDF Documents (native text extraction + scanned-PDF vision fallback)
   if (isPdf) {
     const pdfResult = await extractPdfText(buffer);
+    const hasExtractedText = Boolean(pdfResult.success && pdfResult.text && pdfResult.text.trim().length >= 25);
     const styleInfo = analyzeMediaStyle(pdfResult.text, caption);
 
-    console.log(`[MediaService] 📄 PDF extracted (${pdfResult.numPages} pages, ${pdfResult.text.length} chars text). Token efficiency applied.`);
+    // If PDF appears scanned/image-only and <= 10MB, pass raw PDF inlineData for Gemini native document vision
+    const inlineData = !hasExtractedText && buffer.length <= 10 * 1024 * 1024
+      ? { mimeType: 'application/pdf', data: buffer.toString('base64') }
+      : null;
+
+    console.log(
+      `[MediaService] 📄 PDF processed (${pdfResult.numPages || 1} pages, ${pdfResult.text?.length || 0} chars text, visionFallback=${Boolean(inlineData)}).`
+    );
 
     return {
       mediaType: 'pdf',
       mimeType: 'application/pdf',
       filename: filename || 'document.pdf',
-      extractedText: pdfResult.text,
+      extractedText: hasExtractedText ? pdfResult.text : '',
       caption: caption || '',
       styleInfo,
-      inlineData: null, // No need for heavy binary tokens since text is cleanly extracted!
-      tokenOptimizationSummary: `Extracted ${pdfResult.text.split(/\s+/).length} words of text from ${pdfResult.numPages}-page PDF. Sent pure text representation for 10x token efficiency.`,
+      inlineData,
+      tokenOptimizationSummary: hasExtractedText
+        ? `Extracted ${pdfResult.text.split(/\s+/).length} words from ${pdfResult.numPages}-page PDF for token-efficient analysis.`
+        : inlineData
+          ? `PDF appeared scanned/image-based; forwarded raw PDF inlineData (${(buffer.length / 1024).toFixed(1)} KB) for Gemini document vision.`
+          : 'PDF contained little extractable text and exceeded inline vision size limit.',
+    };
+  }
+
+  // 1b. Handle Plain-Text & Structured Documents (.txt, .csv, .md, .json, .log, etc.)
+  if (isTextDocument) {
+    const rawDocText = buffer.toString('utf8');
+    const optimizedText = truncateTextForTokenEfficiency(rawDocText);
+    const styleInfo = analyzeMediaStyle(optimizedText, caption);
+    console.log(`[MediaService] 📃 Document extracted (${filename || mimeType}, ${optimizedText.length} chars).`);
+
+    return {
+      mediaType: 'pdf', // Routed through Gemini's document-analysis prompt branch
+      mimeType: mimeType || 'text/plain',
+      filename: filename || 'document.txt',
+      extractedText: optimizedText,
+      caption: caption || '',
+      styleInfo,
+      inlineData: null,
+      tokenOptimizationSummary: `Extracted ${optimizedText.split(/\s+/).length} words from text/structured document for AI analysis.`,
     };
   }
 

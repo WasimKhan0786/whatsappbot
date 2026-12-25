@@ -50,6 +50,7 @@ const {
 const { classifyMessage } = require('./messageRoutingService');
 const { detectProfanity, handleProfanityStrike } = require('./profanityService');
 const { extractImagePrompt, generateHuggingFaceImage } = require('./huggingFaceService');
+const { generateImageWithFallback } = require('./pollinationsService');
 const { recordOwnerActivity, checkOwnerInactivityStatus } = require('./inactivityTimerService');
 const {
   extractNewsQuery,
@@ -544,7 +545,11 @@ async function initBaileys(forceRestart = false) {
             continue; // Group message handled! Proceed to next message
           }
 
-          const normalizedSenderPhone = normalizeToE164(senderJid) || normalizeToE164(senderPhone) || senderPhone;
+          // Always prefer Baileys' resolved real phone number (senderPhone) over raw @lid JIDs
+          const normalizedSenderPhone =
+            normalizeToE164(senderPhone) ||
+            normalizeToE164(senderJid) ||
+            senderPhone;
           const cleanSender = normalizedSenderPhone.replace(/\D/g, '');
 
           // Look up contact in WhitelistContact model using E.164 normalization
@@ -1110,15 +1115,15 @@ async function initBaileys(forceRestart = false) {
                 const waitNotice = settings.imageGenerationNotice || '🎨 Creating your image with AI, please wait a moment...';
                 await sock.sendMessage(senderJid, { text: waitNotice });
 
-                // Call Hugging Face API
-                generatedImageResult = await generateHuggingFaceImage(
+                // Call Pollinations AI (primary) with automatic Hugging Face fallback
+                generatedImageResult = await generateImageWithFallback(
                   imagePromptExtraction.prompt,
                   settings.imageGenerationModel || 'black-forest-labs/FLUX.1-schnell'
                 );
 
                 replyText = `🎨 *Generated Image for:* "${imagePromptExtraction.prompt}"\n⚡ *Model:* ${generatedImageResult.model} (${generatedImageResult.durationSeconds}s)`;
                 routingCategory = 'IMAGE_GEN';
-                routingIntent = 'TEXT_TO_IMAGE_FLUX';
+                routingIntent = generatedImageResult.provider === 'POLLINATIONS' ? 'TEXT_TO_IMAGE_POLLINATIONS' : 'TEXT_TO_IMAGE_FLUX';
               } catch (imgGenErr) {
                 console.error('[Baileys] Image generation failed:', imgGenErr.message);
                 replyText = `Maaf kijiye, image create karne me dikkat aayi: ${imgGenErr.message}`;
@@ -1376,7 +1381,7 @@ async function initBaileys(forceRestart = false) {
                 replyText = replyText.replace(geminiImageMatch[0], '').trim();
                 console.log(`[Baileys] 🎨 Gemini triggered image generation tag: "${imagePrompt}"`);
                 try {
-                  generatedImageResult = await generateHuggingFaceImage(
+                  generatedImageResult = await generateImageWithFallback(
                     imagePrompt,
                     settings.imageGenerationModel || 'black-forest-labs/FLUX.1-schnell'
                   );
@@ -1384,7 +1389,7 @@ async function initBaileys(forceRestart = false) {
                     replyText = `🎨 *Generated Image for:* "${imagePrompt}"`;
                   }
                   routingCategory = 'IMAGE_GEN';
-                  routingIntent = 'GEMINI_FLUX_DIFFUSION';
+                  routingIntent = generatedImageResult.provider === 'POLLINATIONS' ? 'GEMINI_POLLINATIONS_IMAGE' : 'GEMINI_FLUX_DIFFUSION';
                 } catch (hfImgErr) {
                   console.error('[Baileys] Gemini-triggered image generation error:', hfImgErr.message);
                 }

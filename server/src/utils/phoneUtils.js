@@ -13,8 +13,12 @@
 function normalizeToE164(input, defaultCountryCode = '91') {
   if (!input || typeof input !== 'string') return '';
 
-  // Strip JID domain (@s.whatsapp.net, @c.us, @lid, etc.) and multi-device suffix (:12)
-  const localPart = input.trim().split('@')[0].split(':')[0];
+  const raw = input.trim();
+  // Never treat WhatsApp internal @lid identifiers as E.164 phone numbers
+  if (/@lid$/i.test(raw)) return '';
+
+  // Strip JID domain (@s.whatsapp.net, @c.us, etc.) and multi-device suffix (:12)
+  const localPart = raw.split('@')[0].split(':')[0];
   let digits = localPart.replace(/\D/g, '');
 
   if (!digits || digits.length < 7) return '';

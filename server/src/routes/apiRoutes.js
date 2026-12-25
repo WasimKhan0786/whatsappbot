@@ -59,10 +59,24 @@ const {
 
 const { getGeminiQuota } = require('../controllers/quotaController');
 const { getEnvConfig, updateEnvConfig } = require('../controllers/envController');
+const {
+  listApiKeys,
+  checkApiKeys,
+  upsertApiKey,
+  updateApiKeyMeta,
+  removePoolKey,
+} = require('../controllers/apiKeyManagerController');
 
 // Dynamic Environment & API Key Management (Hot-reload without server reboot)
 router.get('/env', getEnvConfig);
 router.post('/env', updateEnvConfig);
+
+// Interactive API Key Registry & Live Health Checks
+router.get('/keys', listApiKeys);
+router.post('/keys', upsertApiKey);
+router.post('/keys/check', checkApiKeys);
+router.patch('/keys/meta', updateApiKeyMeta);
+router.delete('/keys/pool', removePoolKey);
 
 // Gemini Quota and Usage Metrics
 router.get('/quota', getGeminiQuota);
@@ -140,6 +154,24 @@ router.post('/profanity/test', testProfanityCheck);
 
 // Hugging Face AI Image Generation Sandbox
 router.post('/image-gen/test', testImageGeneration);
+
+// Hugging Face NLP / LLM Dynamic Inference & Health Status
+const { runHuggingFaceTask, getHfHealthStatus } = require('../services/huggingFaceAiService');
+router.get('/hf/status', (req, res) => {
+  res.json({ success: true, data: getHfHealthStatus() });
+});
+router.post('/hf/infer', async (req, res) => {
+  try {
+    const { text, sender = 'api_test', task, systemPrompt = '' } = req.body || {};
+    if (!text || typeof text !== 'string') {
+      return res.status(400).json({ success: false, error: 'text is required' });
+    }
+    const result = await runHuggingFaceTask({ text, sender, task, systemPrompt });
+    res.json({ success: true, data: result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // Owner Inactivity Timer & Smart Pause System
 router.post('/inactivity/simulate-owner-action', simulateOwnerAction);

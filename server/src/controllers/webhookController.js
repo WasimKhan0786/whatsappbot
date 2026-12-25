@@ -31,6 +31,7 @@ const {
 const { classifyMessage } = require("../services/messageRoutingService");
 const { detectProfanity, handleProfanityStrike } = require("../services/profanityService");
 const { extractImagePrompt, generateHuggingFaceImage } = require("../services/huggingFaceService");
+const { generateImageWithFallback } = require("../services/pollinationsService");
 const { checkOwnerInactivityStatus } = require("../services/inactivityTimerService");
 const {
   extractNewsQuery,
@@ -140,10 +141,11 @@ const handleTwilioWebhook = async (req, res) => {
       return res.type('text/xml').send(buildTwimlEmptyResponse());
     }
 
-    // 5. Phone Number Filter, Strict Whitelist Mode, Personal AI Mode & Per-Contact Auto-Reply
+    // 5. ROUTING PRIORITY:
+    // Priority 1: Check VIP Whitelist first. If authorized & Personal AI is active -> route exclusively to Personal AI engine.
+    // Priority 2: If not Personal AI -> apply Strict/Personal-AI-Only gates, then fall back to Auto Reply All if enabled.
     const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
     const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
-    const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
     const normalizedSender = normalizeToE164(sender);
     const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
@@ -155,7 +157,14 @@ const handleTwilioWebhook = async (req, res) => {
       console.warn('[Twilio] Contact lookup warning:', cErr.message);
     }
 
-    if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+    const isVipAuthorized = Boolean(matchedContact);
+    const isVipPersonalAi = isVipAuthorized && Boolean(matchedContact.personalAi?.enabled);
+    // Auto Reply All MUST NEVER intercept or override an authorized VIP Personal AI conversation
+    const isAutoReplyAll = !isVipPersonalAi && !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
+
+    if (isVipPersonalAi) {
+      console.log(`💖 [Twilio] Priority 1 Matched: Authorized VIP "${matchedContact.name || normalizedSender}" -> Exclusively routing to Personal AI engine (Auto Reply All bypassed).`);
+    } else if (isPersonalAiOnly) {
       console.log(`💖 [Twilio] Sender ${normalizedSender || sender} silently dropped (Personal AI Mode ON).`);
       await MessageLog.create({
         sender: normalizedSender || sender,
@@ -333,13 +342,13 @@ const handleTwilioWebhook = async (req, res) => {
       if (imagePromptExtraction.isImageRequest && imagePromptExtraction.prompt) {
         console.log(`🎨 [Twilio] Image request: "${imagePromptExtraction.prompt}"`);
         try {
-          generatedImageResult = await generateHuggingFaceImage(
+          generatedImageResult = await generateImageWithFallback(
             imagePromptExtraction.prompt,
             settings.imageGenerationModel || 'black-forest-labs/FLUX.1-schnell'
           );
           replyText = `🎨 Generated Image for: "${imagePromptExtraction.prompt}"\nModel: ${generatedImageResult.model} (${generatedImageResult.durationSeconds}s)`;
           routingCategory = 'IMAGE_GEN';
-          routingIntent = 'TEXT_TO_IMAGE_FLUX';
+          routingIntent = generatedImageResult.provider === 'POLLINATIONS' ? 'TEXT_TO_IMAGE_POLLINATIONS' : 'TEXT_TO_IMAGE_FLUX';
         } catch (imgErr) {
           console.error('[Twilio] Image generation error:', imgErr.message);
           replyText = `Image generation error: ${imgErr.message}`;
@@ -390,8 +399,23 @@ const handleTwilioWebhook = async (req, res) => {
       console.warn('[Twilio] Schedule check warning:', schedErr.message);
     }
 
+    // Check Personal AI Manual Human Takeover toggle
+    const isPersonalAiContact = Boolean(matchedContact?.personalAi?.enabled);
+    if (isPersonalAiContact && matchedContact?.personalAi?.manualTakeover) {
+      console.log(`🖐️ [Twilio] Manual Human Takeover active for ${matchedContact.name || normalizedSender}. Skipping AI reply.`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '[Personal AI Manual Takeover - Human handling conversation directly]',
+        status: 'PAUSED_FOR_AGENT',
+        routingCategory: 'MANUAL_TAKEOVER',
+        metaMessageId: messageId,
+      });
+      return res.type('text/xml').send(buildTwimlEmptyResponse());
+    }
+
     // 11. Message Classification & Routing (Bypassed when Auto-Reply All or Personal AI is active)
-    if (!replyText && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
+    if (!replyText && !isAutoReplyAll && !isPersonalAiContact) {
       try {
         const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classification.category === 'ROUTINE' && classification.templateReply) {
@@ -409,12 +433,17 @@ const handleTwilioWebhook = async (req, res) => {
       }
     }
 
-    // 12. Generate Google Gemini AI Reply for complex queries
+    // 12. Route to Personal AI engine or dynamic AI auto-reply pipeline
     let failResult = null;
     if (!replyText) {
-      console.log(`🤖 [Twilio] Generating ${isAutoReplyAll ? 'respectful & peaceful ' : 'polite '}Gemini reply for ${sender}...`);
+      console.log(
+        `🤖 [Twilio] Routing ${sender} to ${isPersonalAiContact ? 'PERSONAL AI engine' : isAutoReplyAll ? 'Auto-Reply All dynamic AI pipeline' : 'standard AI pipeline'}...`
+      );
       try {
-        const chatHistory = await getGeminiChatHistory(sender);
+        const isMemoryAllowed = isPersonalAiContact
+          ? matchedContact.personalAi.memoryEnabled !== false
+          : true;
+        const chatHistory = isMemoryAllowed ? await getGeminiChatHistory(sender) : [];
         const isFirstMessage = !chatHistory || chatHistory.length === 0;
         const dynamicPrompt = buildDynamicPersonaPrompt(
           settings.systemPrompt,
@@ -433,16 +462,19 @@ const handleTwilioWebhook = async (req, res) => {
           dynamicPrompt,
           chatHistory,
           mediaPayload: null,
+          isPersonalAi: isPersonalAiContact,
         });
         replyText = routerResult.replyText;
+        if (isPersonalAiContact) {
+          routingCategory = 'PERSONAL_AI';
+          routingIntent = matchedContact.personalAi.personality || 'PERSONAL_AI';
+        }
         await resetFailedAttempts(sender);
       } catch (geminiErr) {
         console.error('[Twilio] Gemini error:', geminiErr.message);
         failResult = await recordFailedAttempt(sender);
         if (failResult.triggeredHandover) {
           replyText = "I apologize, but I am unable to properly resolve your query. I have notified our live agent team immediately and paused automated replies so a human can step in to assist you.";
-        } else if (isAutoReplyAll) {
-          replyText = "Namaste, boliye kya haal chaal? Sab theek? Kripya bataiye kya baat thi.";
         } else {
           await MessageLog.create({
             sender,
@@ -451,7 +483,7 @@ const handleTwilioWebhook = async (req, res) => {
             status: 'ERROR',
             routingCategory,
             routingIntent,
-            errorMessage: `Gemini failure (attempt ${failResult.unresolvedAttempts}/3): ${geminiErr.message}`,
+            errorMessage: `AI failure (attempt ${failResult.unresolvedAttempts}/3): ${geminiErr.message}`,
             metaMessageId: messageId,
           });
           return res.type('text/xml').send(buildTwimlEmptyResponse());
@@ -459,10 +491,7 @@ const handleTwilioWebhook = async (req, res) => {
       }
     }
 
-    // Strictly sanitize kinship terms when Global Auto-Reply All is active (except Personal AI)
-    if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText) {
-      replyText = stripKinshipTerms(replyText);
-    }
+    // Do not strip natural words when Auto-Reply All or Personal AI dynamically adapts tone
 
     // 13. Record log in MongoDB
     await MessageLog.create({
@@ -593,10 +622,11 @@ const handleIncoming = async (req, res) => {
       return res.status(200).json({ status: "bot_disabled" });
     }
 
-    // 2. Phone Number Filter, Strict Whitelist Mode, Personal AI Mode & Per-Contact Auto-Reply
+    // 2. ROUTING PRIORITY:
+    // Priority 1: Check VIP Whitelist first. If authorized & Personal AI is active -> route exclusively to Personal AI engine.
+    // Priority 2: If not Personal AI -> apply Strict/Personal-AI-Only gates, then fall back to Auto Reply All if enabled.
     const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
     const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
-    const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
     const normalizedSender = normalizeToE164(sender);
     const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
@@ -608,7 +638,14 @@ const handleIncoming = async (req, res) => {
       console.warn("Webhook contact lookup warning:", cErr.message);
     }
 
-    if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+    const isVipAuthorized = Boolean(matchedContact);
+    const isVipPersonalAi = isVipAuthorized && Boolean(matchedContact.personalAi?.enabled);
+    // Auto Reply All MUST NEVER intercept or override an authorized VIP Personal AI conversation
+    const isAutoReplyAll = !isVipPersonalAi && !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
+
+    if (isVipPersonalAi) {
+      console.log(`💖 [Meta] Priority 1 Matched: Authorized VIP "${matchedContact.name || normalizedSender}" -> Exclusively routing to Personal AI engine (Auto Reply All bypassed).`);
+    } else if (isPersonalAiOnly) {
       console.log(`💖 [Meta] Sender ${normalizedSender || sender} silently dropped (Personal AI Mode ON).`);
       await MessageLog.create({
         sender: normalizedSender || sender,
@@ -803,13 +840,13 @@ const handleIncoming = async (req, res) => {
       if (imagePromptExtraction.isImageRequest && imagePromptExtraction.prompt) {
         console.log(`🎨 [Meta] Image request: "${imagePromptExtraction.prompt}"`);
         try {
-          generatedImageResult = await generateHuggingFaceImage(
+          generatedImageResult = await generateImageWithFallback(
             imagePromptExtraction.prompt,
             settings.imageGenerationModel || 'black-forest-labs/FLUX.1-schnell'
           );
           replyText = `🎨 Generated Image for: "${imagePromptExtraction.prompt}"\nModel: ${generatedImageResult.model} (${generatedImageResult.durationSeconds}s)`;
           routingCategory = 'IMAGE_GEN';
-          routingIntent = 'TEXT_TO_IMAGE_FLUX';
+          routingIntent = generatedImageResult.provider === 'POLLINATIONS' ? 'TEXT_TO_IMAGE_POLLINATIONS' : 'TEXT_TO_IMAGE_FLUX';
         } catch (imgErr) {
           console.error('[Meta] Image generation error:', imgErr.message);
           replyText = `Image generation error: ${imgErr.message}`;
@@ -860,8 +897,23 @@ const handleIncoming = async (req, res) => {
       console.warn("Schedule check error:", schedErr.message);
     }
 
+    // Check Personal AI Manual Human Takeover toggle
+    const isPersonalAiContact = Boolean(matchedContact?.personalAi?.enabled);
+    if (isPersonalAiContact && matchedContact?.personalAi?.manualTakeover) {
+      console.log(`🖐️ [Meta] Manual Human Takeover active for ${matchedContact.name || normalizedSender}. Skipping AI reply.`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '[Personal AI Manual Takeover - Human handling conversation directly]',
+        status: 'PAUSED_FOR_AGENT',
+        routingCategory: 'MANUAL_TAKEOVER',
+        metaMessageId: messageId,
+      });
+      return res.status(200).json({ status: 'paused_manual_takeover' });
+    }
+
     // Message Classification & Routing (Bypassed when Auto-Reply All or Personal AI is active)
-    if (!replyText && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
+    if (!replyText && !isAutoReplyAll && !isPersonalAiContact) {
       try {
         const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classification.category === 'ROUTINE' && classification.templateReply) {
@@ -879,12 +931,17 @@ const handleIncoming = async (req, res) => {
       }
     }
 
-    // If no active schedule or routine template matched, process with Google Gemini API
+    // Route to Personal AI engine or dynamic AI auto-reply pipeline
     let failResult = null;
     if (!replyText) {
-      console.log(`🤖 Generating ${isAutoReplyAll ? 'respectful & peaceful ' : 'polite '}Gemini reply for ${sender}...`);
+      console.log(
+        `🤖 [Meta] Routing ${sender} to ${isPersonalAiContact ? 'PERSONAL AI engine' : isAutoReplyAll ? 'Auto-Reply All dynamic AI pipeline' : 'standard AI pipeline'}...`
+      );
       try {
-        const chatHistory = await getGeminiChatHistory(sender);
+        const isMemoryAllowed = isPersonalAiContact
+          ? matchedContact.personalAi.memoryEnabled !== false
+          : true;
+        const chatHistory = isMemoryAllowed ? await getGeminiChatHistory(sender) : [];
         const isFirstMessage = !chatHistory || chatHistory.length === 0;
         const dynamicPrompt = buildDynamicPersonaPrompt(
           settings.systemPrompt,
@@ -903,8 +960,13 @@ const handleIncoming = async (req, res) => {
           dynamicPrompt,
           chatHistory,
           mediaPayload: null,
+          isPersonalAi: isPersonalAiContact,
         });
         replyText = routerResult.replyText;
+        if (isPersonalAiContact) {
+          routingCategory = 'PERSONAL_AI';
+          routingIntent = matchedContact.personalAi.personality || 'PERSONAL_AI';
+        }
         await resetFailedAttempts(sender);
       } catch (geminiErr) {
         console.error("Gemini error:", geminiErr.message);
@@ -912,8 +974,6 @@ const handleIncoming = async (req, res) => {
         if (failResult.triggeredHandover) {
           console.log(`🚨 AI failed to resolve query after 3 attempts for ${sender}. Pausing automated responses.`);
           replyText = "I apologize, but I am unable to properly resolve your query. I have notified our live agent team immediately and paused automated replies so a human can step in to assist you.";
-        } else if (isAutoReplyAll) {
-          replyText = "Namaste, boliye kya haal chaal? Sab theek? Kripya bataiye kya baat thi.";
         } else {
           await MessageLog.create({
             sender,
@@ -932,10 +992,7 @@ const handleIncoming = async (req, res) => {
       }
     }
 
-    // Strictly sanitize kinship terms when Global Auto-Reply All is active (except Personal AI)
-    if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText) {
-      replyText = stripKinshipTerms(replyText);
-    }
+    // Do not strip natural words when Auto-Reply All or Personal AI dynamically adapts tone
 
     // 4. Send response back via Meta WhatsApp Cloud API
     try {
