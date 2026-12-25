@@ -34,6 +34,7 @@ const messageLogSchema = new mongoose.Schema({
       'MANUAL_DISPATCHED',
       'MANUAL_SENT',
       'IGNORED_CONTACT_AUTO_REPLY_OFF',
+      'IGNORED_PERSONAL_AI_ONLY',
       'HOLIDAY_HOLD',
       'OFF_HOURS_QUEUED',
       'CAP_CLOSING_SENT',

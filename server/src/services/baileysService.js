@@ -556,9 +556,10 @@ async function initBaileys(forceRestart = false) {
             console.warn('[Baileys] Contact lookup warning:', cErr.message);
           }
 
-          // Strict Whitelist Mode & Per-Number Auto-Reply Gate
-          const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
-          const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+          // Strict Whitelist Mode, Personal AI Mode & Per-Number Auto-Reply Gate
+          const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
+          const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
+          const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
           const rawAllowed = settings.allowedPhoneNumber || '';
           const allowedList = rawAllowed
             .split(/[,;\n\s]+/)
@@ -568,6 +569,21 @@ async function initBaileys(forceRestart = false) {
           const isAllowedByString = allowedList.some(
             (allowed) => cleanSender === allowed || cleanSender.endsWith(allowed) || allowed.endsWith(cleanSender)
           );
+
+          // Strict Personal AI Mode: drop any non-Personal-AI sender without invoking AI
+          if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+            console.log(`[Baileys] 💖 Message from ${normalizedSenderPhone} silently dropped (Personal AI Mode ON - contact not enabled for Personal AI).`);
+            try {
+              await MessageLog.create({
+                sender: normalizedSenderPhone,
+                messageIn: messageText,
+                messageOut: '[Silently Ignored - Personal AI Mode ON]',
+                status: 'IGNORED_PERSONAL_AI_ONLY',
+                metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+              });
+            } catch (_) {}
+            continue;
+          }
 
           if ((isStrictWhitelist && !matchedContact) || (!isAutoReplyAll && !matchedContact && !isAllowedByString && (allowedList.length > 0 || rawAllowed.trim() !== ''))) {
             console.log(`[Baileys] 🔒 Message from ${normalizedSenderPhone} ignored (${isStrictWhitelist ? 'Strict Whitelist Mode ON' : 'not in whitelist and Auto-Reply All is OFF'}).`);
@@ -1316,8 +1332,8 @@ async function initBaileys(forceRestart = false) {
             }
           }
 
-          // Message Classification & Routing (Routine vs Complex)
-          if (!replyText && !processedMedia && !matchedContact?.personalAi?.enabled) {
+          // Message Classification & Routing (Bypassed completely when Auto-Reply All or Personal AI is enabled)
+          if (!replyText && !processedMedia && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
             try {
               const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
               if (classification.category === 'ROUTINE' && classification.templateReply) {
@@ -1380,7 +1396,11 @@ async function initBaileys(forceRestart = false) {
                 console.log(`[Baileys] 🚨 AI failed after 3 attempts for ${senderPhone}. Pausing automated responses.`);
                 replyText = "I apologize, but I am unable to properly resolve your query. I have notified our live agent team immediately and paused automated replies so a human can step in to assist you.";
               } else if (isAutoReplyAll) {
-                replyText = "Namaste, boliye kya haal chaal? Sab theek? Kripya bataiye kya baat thi.";
+                // Do NOT send canned generic greetings when Auto-Reply All is enabled
+                console.error(`[Baileys] ⚠️ AI pipeline failed for ${senderPhone} under Auto-Reply All; skipping static canned reply.`);
+                replyText = null;
+                routingCategory = 'COMPLEX';
+                routingIntent = 'AI_GENERATION_FAILED';
               } else {
                 if (persona.key === 'ROMANTIC') {
                   replyText = "Haan meri jaan! Bas abhi free hua. Khana khaya aapne? Sab theek?";
@@ -1397,10 +1417,7 @@ async function initBaileys(forceRestart = false) {
             }
           }
 
-          // Strictly strip kinship terms if Global Auto-Reply All is active (except for Personal AI and intentional profanity retaliation)
-          if (isAutoReplyAll && !matchedContact?.personalAi?.enabled && replyText && routingCategory !== 'PROFANITY') {
-            replyText = stripKinshipTerms(replyText);
-          }
+          // Do not artificially strip words from dynamically adapted AI replies under Auto-Reply All
 
           // Dynamic Timing Engine (3s/5s/15s Delay Tiers + Jitter + 45–60 WPM Typing Pulse + Race Guard)
           if (timingConfig.enabled !== false && replyText) {
@@ -1439,6 +1456,24 @@ async function initBaileys(forceRestart = false) {
             await sock.sendPresenceUpdate('paused', senderJid);
           } catch (pErr) {
             // non-fatal
+          }
+
+          // Guard: if AI failed and no canned fallback was used, log error and skip sending empty text
+          if (!replyText && !(generatedImageResult && generatedImageResult.buffer)) {
+            console.warn(`[Baileys] ⚠️ Skipping dispatch for ${senderPhone}: no AI reply generated (canned fallbacks disabled).`);
+            try {
+              await MessageLog.create({
+                sender: normalizedSenderPhone || senderPhone,
+                messageIn: messageText,
+                messageOut: '',
+                status: 'ERROR',
+                routingCategory: 'COMPLEX',
+                routingIntent: 'AI_GENERATION_FAILED',
+                errorMessage: 'AI generation failed; static canned fallback bypassed.',
+                metaMessageId: msg.key.id || `baileys_${Date.now()}`,
+              });
+            } catch (_) {}
+            continue;
           }
 
           // STEP 4: Natural Delivery (Dispatch WhatsApp Message, Image, or Voice Note)

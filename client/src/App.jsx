@@ -239,11 +239,35 @@ export default function App() {
   const handleToggleStrictWhitelist = async () => {
     const nextVal = !(settings?.strictWhitelistMode ?? false);
     setSettings((prev) =>
-      prev ? { ...prev, strictWhitelistMode: nextVal, ...(nextVal ? { autoReplyAll: false } : {}) } : prev
+      prev
+        ? {
+            ...prev,
+            strictWhitelistMode: nextVal,
+            ...(nextVal ? { autoReplyAll: false } : { personalAiOnlyMode: false }),
+          }
+        : prev
     );
     await handleUpdateSettings({
       strictWhitelistMode: nextVal,
-      ...(nextVal ? { autoReplyAll: false } : {}),
+      ...(nextVal ? { autoReplyAll: false } : { personalAiOnlyMode: false }),
+    });
+  };
+
+  // Instant Personal AI Mode master toggle handler
+  const handleTogglePersonalAiMode = async () => {
+    const nextVal = !(settings?.personalAiOnlyMode ?? false);
+    setSettings((prev) =>
+      prev
+        ? {
+            ...prev,
+            personalAiOnlyMode: nextVal,
+            ...(nextVal ? { strictWhitelistMode: true, autoReplyAll: false } : {}),
+          }
+        : prev
+    );
+    await handleUpdateSettings({
+      personalAiOnlyMode: nextVal,
+      ...(nextVal ? { strictWhitelistMode: true, autoReplyAll: false } : {}),
     });
   };
 
@@ -252,11 +276,17 @@ export default function App() {
     const currentVal = settings?.autoReplyAll ?? false;
     const nextVal = !currentVal;
     setSettings((prev) =>
-      prev ? { ...prev, autoReplyAll: nextVal, ...(nextVal ? { strictWhitelistMode: false } : {}) } : prev
+      prev
+        ? {
+            ...prev,
+            autoReplyAll: nextVal,
+            ...(nextVal ? { strictWhitelistMode: false, personalAiOnlyMode: false } : {}),
+          }
+        : prev
     );
     await handleUpdateSettings({
       autoReplyAll: nextVal,
-      ...(nextVal ? { strictWhitelistMode: false } : {}),
+      ...(nextVal ? { strictWhitelistMode: false, personalAiOnlyMode: false } : {}),
     });
   };
 
@@ -547,10 +577,29 @@ export default function App() {
                 color: settings?.strictWhitelistMode ? 'var(--accent-emerald)' : 'var(--text-secondary)',
                 borderColor: settings?.strictWhitelistMode ? 'rgba(37, 211, 102, 0.4)' : undefined,
               }}
-              title="Strict Whitelist Mode: reply ONLY to active E.164-matched VIP contacts"
+              title="Strict Whitelist Mode: silently drop non-VIP contacts without invoking AI"
             >
               <ShieldCheck size={12} style={{ marginRight: 4 }} />
               Strict: {settings?.strictWhitelistMode ? 'ON' : 'OFF'}
+            </button>
+
+            {/* Personal AI Only Mode Toggle */}
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleTogglePersonalAiMode}
+              disabled={updating}
+              style={{
+                fontSize: '0.75rem',
+                padding: '5px 10px',
+                background: settings?.personalAiOnlyMode ? 'var(--accent-pink-soft)' : 'rgba(255, 255, 255, 0.05)',
+                color: settings?.personalAiOnlyMode ? 'var(--accent-pink)' : 'var(--text-secondary)',
+                borderColor: settings?.personalAiOnlyMode ? 'rgba(236, 72, 153, 0.45)' : undefined,
+              }}
+              title="Personal AI Mode: route exclusively to Personal AI-enabled contacts and drop all others"
+            >
+              <HeartHandshake size={12} style={{ marginRight: 4 }} />
+              Personal AI: {settings?.personalAiOnlyMode ? 'ON' : 'OFF'}
             </button>
 
             {/* Auto-Reply All Toggle */}

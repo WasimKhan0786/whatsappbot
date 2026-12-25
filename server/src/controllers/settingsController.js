@@ -121,6 +121,7 @@ const getSettings = async (req, res) => {
         isEnabled: settings.isEnabled,
         autoReplyAll: settings.autoReplyAll ?? false,
         strictWhitelistMode: settings.strictWhitelistMode ?? false,
+        personalAiOnlyMode: settings.personalAiOnlyMode ?? false,
         allowedPhoneNumber: settings.allowedPhoneNumber,
         systemPrompt: settings.systemPrompt,
         humanSimulationEnabled: settings.humanSimulationEnabled ?? true,
@@ -187,6 +188,7 @@ const updateSettings = async (req, res) => {
       isEnabled,
       autoReplyAll,
       strictWhitelistMode,
+      personalAiOnlyMode,
       allowedPhoneNumber,
       systemPrompt,
       humanSimulationEnabled,
@@ -231,6 +233,7 @@ const updateSettings = async (req, res) => {
       settings.autoReplyAll = autoReplyAll;
       if (autoReplyAll) {
         settings.strictWhitelistMode = false;
+        settings.personalAiOnlyMode = false;
       }
     }
 
@@ -238,6 +241,14 @@ const updateSettings = async (req, res) => {
       settings.strictWhitelistMode = strictWhitelistMode;
       if (strictWhitelistMode) {
         settings.autoReplyAll = false;
+      }
+    }
+
+    if (typeof personalAiOnlyMode === 'boolean') {
+      settings.personalAiOnlyMode = personalAiOnlyMode;
+      if (personalAiOnlyMode) {
+        settings.autoReplyAll = false;
+        settings.strictWhitelistMode = true;
       }
     }
 
@@ -565,9 +576,26 @@ const simulateIncoming = async (req, res) => {
       .map((num) => normalizeToE164(num).replace(/\D/g, ''))
       .filter((num) => num.length >= 7 && num !== '1234567890');
 
-    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
-    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
+    const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
     const isAllowed = Boolean(matchedContact) || (!isStrictWhitelist && allowedList.some((a) => cleanSender === a || cleanSender.endsWith(a) || a.endsWith(cleanSender)));
+
+    // Strict Personal AI Mode: drop any contact that doesn't have Personal AI enabled without invoking AI
+    if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+      const log = await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '',
+        status: 'IGNORED_PERSONAL_AI_ONLY',
+      });
+      return res.json({
+        success: false,
+        status: 'IGNORED_PERSONAL_AI_ONLY',
+        message: `Personal AI Mode is ON: ${normalizedSender || sender} does not have Personal AI enabled.`,
+        log,
+      });
+    }
 
     if ((isStrictWhitelist && !matchedContact) || (!isAutoReplyAll && !isAllowed && (allowedList.length > 0 || rawAllowed.trim() !== ''))) {
       const log = await MessageLog.create({
@@ -856,7 +884,8 @@ const simulateIncoming = async (req, res) => {
       }
     }
 
-    if (!replyText && !matchedContact?.personalAi?.enabled) {
+    // Bypass static routine templates when Auto-Reply All or Personal AI is enabled
+    if (!replyText && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
       try {
         classificationResult = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classificationResult.category === 'ROUTINE' && classificationResult.templateReply) {

@@ -153,6 +153,17 @@ async function seedDefaultRoutineTemplates() {
  * @returns {Promise<{ category: 'ROUTINE' | 'COMPLEX', intentKey: string, confidence: number, templateReply: string|null, reason: string }>}
  */
 async function classifyMessage(messageText, contact = null, isAutoReplyAll = false) {
+  // When Auto-Reply All is enabled, bypass ALL static routine templates and route directly to the AI persona pipeline
+  if (isAutoReplyAll) {
+    return {
+      category: 'COMPLEX',
+      intentKey: 'AUTO_REPLY_ALL_AI_PIPELINE',
+      confidence: 1.0,
+      templateReply: null,
+      reason: 'Auto-Reply All enabled: bypassing static fallback/template replies for full AI tone & context analysis',
+    };
+  }
+
   if (!messageText || typeof messageText !== 'string') {
     return {
       category: 'COMPLEX',

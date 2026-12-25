@@ -20,6 +20,10 @@ const botSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  personalAiOnlyMode: {
+    type: Boolean,
+    default: false,
+  },
   addressByNameEnabled: {
     type: Boolean,
     default: true,

@@ -140,9 +140,10 @@ const handleTwilioWebhook = async (req, res) => {
       return res.type('text/xml').send(buildTwimlEmptyResponse());
     }
 
-    // 5. Phone Number Filter, Strict Whitelist Mode & Per-Contact Auto-Reply
-    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
-    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    // 5. Phone Number Filter, Strict Whitelist Mode, Personal AI Mode & Per-Contact Auto-Reply
+    const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
+    const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
     const normalizedSender = normalizeToE164(sender);
     const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
@@ -152,6 +153,18 @@ const handleTwilioWebhook = async (req, res) => {
       matchedContact = findMatchingWhitelistContact(allContacts, normalizedSender || sender);
     } catch (cErr) {
       console.warn('[Twilio] Contact lookup warning:', cErr.message);
+    }
+
+    if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+      console.log(`💖 [Twilio] Sender ${normalizedSender || sender} silently dropped (Personal AI Mode ON).`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '',
+        status: 'IGNORED_PERSONAL_AI_ONLY',
+        metaMessageId: messageId,
+      });
+      return res.type('text/xml').send(buildTwimlEmptyResponse());
     }
 
     if (isStrictWhitelist || !isAutoReplyAll) {
@@ -377,8 +390,8 @@ const handleTwilioWebhook = async (req, res) => {
       console.warn('[Twilio] Schedule check warning:', schedErr.message);
     }
 
-    // 11. Message Classification & Routing (Routine vs Complex)
-    if (!replyText) {
+    // 11. Message Classification & Routing (Bypassed when Auto-Reply All or Personal AI is active)
+    if (!replyText && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
       try {
         const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classification.category === 'ROUTINE' && classification.templateReply) {
@@ -580,9 +593,10 @@ const handleIncoming = async (req, res) => {
       return res.status(200).json({ status: "bot_disabled" });
     }
 
-    // 2. Phone Number Filter, Strict Whitelist Mode & Per-Contact Auto-Reply
-    const isStrictWhitelist = Boolean(settings.strictWhitelistMode);
-    const isAutoReplyAll = !isStrictWhitelist && Boolean(settings.autoReplyAll);
+    // 2. Phone Number Filter, Strict Whitelist Mode, Personal AI Mode & Per-Contact Auto-Reply
+    const isPersonalAiOnly = Boolean(settings.personalAiOnlyMode);
+    const isStrictWhitelist = Boolean(settings.strictWhitelistMode) || isPersonalAiOnly;
+    const isAutoReplyAll = !isStrictWhitelist && !isPersonalAiOnly && Boolean(settings.autoReplyAll);
     const normalizedSender = normalizeToE164(sender);
     const cleanSender = normalizedSender ? normalizedSender.replace(/\D/g, '') : normalizePhoneNumber(sender);
     let matchedContact = null;
@@ -592,6 +606,18 @@ const handleIncoming = async (req, res) => {
       matchedContact = findMatchingWhitelistContact(allContacts, normalizedSender || sender);
     } catch (cErr) {
       console.warn("Webhook contact lookup warning:", cErr.message);
+    }
+
+    if (isPersonalAiOnly && (!matchedContact || !matchedContact.personalAi?.enabled)) {
+      console.log(`💖 [Meta] Sender ${normalizedSender || sender} silently dropped (Personal AI Mode ON).`);
+      await MessageLog.create({
+        sender: normalizedSender || sender,
+        messageIn: messageText,
+        messageOut: '',
+        status: 'IGNORED_PERSONAL_AI_ONLY',
+        metaMessageId: messageId,
+      });
+      return res.status(200).json({ status: 'ignored_personal_ai_only' });
     }
 
     if (isStrictWhitelist || !isAutoReplyAll) {
@@ -834,8 +860,8 @@ const handleIncoming = async (req, res) => {
       console.warn("Schedule check error:", schedErr.message);
     }
 
-    // Message Classification & Routing (Routine vs Complex)
-    if (!replyText) {
+    // Message Classification & Routing (Bypassed when Auto-Reply All or Personal AI is active)
+    if (!replyText && !isAutoReplyAll && !matchedContact?.personalAi?.enabled) {
       try {
         const classification = await classifyMessage(messageText, matchedContact, isAutoReplyAll);
         if (classification.category === 'ROUTINE' && classification.templateReply) {
