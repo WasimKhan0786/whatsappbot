@@ -151,7 +151,7 @@ export default function DashboardView({
     <div className="pro-animate-in" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
       {/* BAND 1: Minimalist Hero Status Strip */}
       <section className="pro-hero-banner" style={{ padding: '22px 26px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 18 }}>
+        <div className="dash-hero-inner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
             <div className="neural-orb-stage" aria-hidden="true">
               <span className="neural-orb-ring" />
@@ -182,7 +182,7 @@ export default function DashboardView({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="dash-hero-actions">
             <button
               type="button"
               className="btn btn-primary"
@@ -203,7 +203,7 @@ export default function DashboardView({
             </button>
             <button
               type="button"
-              className="chip-btn"
+              className="chip-btn dash-secondary-action"
               onClick={onOpenEnvModal}
               style={{ fontSize: '0.82rem', padding: '9px 13px' }}
             >
@@ -395,20 +395,7 @@ export default function DashboardView({
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {recentLogs.map((log) => (
-              <div
-                key={log._id}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(120px, 160px) 1fr auto',
-                  alignItems: 'center',
-                  gap: 14,
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: 'rgba(255, 255, 255, 0.022)',
-                  border: '1px solid var(--border-hairline)',
-                  fontSize: '0.81rem',
-                }}
-              >
+              <div key={log._id} className="dash-traffic-row">
                 <span className="pro-tabular" style={{ fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {log.sender}
                 </span>

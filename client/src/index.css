@@ -4906,6 +4906,168 @@ body {
   background: rgba(255, 255, 255, 0.045);
 }
 
+.dash-traffic-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.81rem;
+}
+
+.dash-hero-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.dash-hero-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ============================================================
+   MOBILE RESPONSIVENESS (Zero Horizontal Overflow & Touch UX)
+   ============================================================ */
+html,
+body,
+.studio-app-shell,
+.studio-main-viewport,
+.studio-content-area {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+button,
+a,
+.studio-nav-item,
+.studio-switch,
+.persona-pill-btn {
+  touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  .studio-topbar {
+    height: 60px;
+    padding: 0 14px;
+    gap: 8px;
+  }
+
+  .studio-topbar h1 {
+    font-size: 1rem !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 48vw;
+  }
+
+  .studio-content-area {
+    padding: 14px 12px 36px;
+  }
+
+  .pro-hero-banner {
+    padding: 16px !important;
+    border-radius: 16px;
+  }
+
+  .pro-hero-banner h2 {
+    font-size: 1.18rem !important;
+  }
+
+  .pro-card {
+    padding: 15px;
+    border-radius: 15px;
+  }
+
+  .pro-kpi-value {
+    font-size: 1.5rem;
+  }
+
+  .neural-orb-stage {
+    width: 48px;
+    height: 48px;
+  }
+
+  .neural-orb-core,
+  .neural-orb-ping {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dash-kpi-grid,
+  .dash-mode-grid,
+  .whitelist-form-grid,
+  .whitelist-contacts-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px;
+  }
+
+  .dash-hero-actions {
+    width: 100%;
+  }
+
+  .dash-hero-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 42px;
+  }
+
+  .dash-traffic-row {
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+    padding: 10px 12px;
+  }
+
+  .dash-traffic-row > span:nth-child(2) {
+    grid-column: 1 / -1;
+    order: 3;
+    font-size: 0.78rem;
+  }
+
+  .studio-nav-item {
+    min-height: 44px;
+    padding: 11px 14px;
+  }
+
+  .studio-tabs-bar {
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+  }
+
+  .studio-tab-btn {
+    scroll-snap-align: start;
+    padding: 8px 14px;
+    font-size: 0.82rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .studio-topbar .pro-badge {
+    display: none;
+  }
+
+  .neural-orb-stage,
+  .dash-secondary-action {
+    display: none !important;
+  }
+
+  .dash-status-pill {
+    font-size: 0.69rem;
+    padding: 4px 9px;
+  }
+
+  .startup-subsystems {
+    grid-template-columns: 1fr;
+  }
+}
+
 .glass-floating-dock {
   position: sticky;
   bottom: 16px;
