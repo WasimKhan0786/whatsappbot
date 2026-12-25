@@ -153,9 +153,21 @@ function extractLiveSearchQuery(text) {
     return { isSearchRequest: true, query: explicitMatch[1].trim(), reason: 'EXPLICIT' };
   }
 
-  // 2. Movie collections, box office, OTT release, reviews & entertainment facts
-  if (/\b(box\s*office|collection|kamayi|worldwide\s+gross|hit\s+or\s+flop|verdict|release\s+date|ott\s+release|netflix\s+release|prime\s+release|theatre|theater|imdb|rotten\s+tomatoes|movie\s+review|film\s+review|upcoming\s+movie|latest\s+movie|trailer\s+release|cast\s+of|who\s+directed)\b/i.test(trimmed)) {
-    return { isSearchRequest: true, query: trimmed, reason: 'MOVIE_BOX_OFFICE' };
+  // 2. Movie collections, box office, OTT release, reviews & entertainment facts (incl. Hinglish spellings/typos)
+  if (
+    /\b(box\s*office|collection|kamai|kamayi|kamaayi|kamaya|kamaye|makai|worldwide\s+gross|hit\s+or\s+flop|verdict|release\s+date|ott\s+release|netflix\s+release|prime\s+release|theatre|theater|imdb|rotten\s+tomatoes|movie\s+review|film\s+review|upcoming\s+movie|latest\s+movie|trailer\s+release|cast\s+of|who\s+directed)\b/i.test(trimmed) ||
+    (/\b(movie|film|picture|series|show)\b/i.test(trimmed) && /\b(kitna|kitni|kitne|kab|kaisa|kaisi|hua|hui|hit|flop|earning|gross|review|story|cast|release|update|news|collection|kamai|makai)\b/i.test(trimmed))
+  ) {
+    // Normalize Hinglish typo/phrasing so Google/Serper returns crisp box office results
+    let normalizedQuery = trimmed;
+    if (/\b(makai|kamai|kamayi|kamaayi|kamaya|kamaye)\b/i.test(trimmed)) {
+      normalizedQuery = trimmed
+        .replace(/\b(makai|kamai|kamayi|kamaayi|kamaya|kamaye)\b/gi, 'box office collection')
+        .replace(/\b(ka|ki|ke|kitna|kitni|kitne|hua|hui|hai)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    return { isSearchRequest: true, query: normalizedQuery || trimmed, reason: 'MOVIE_BOX_OFFICE' };
   }
 
   // 3. Live cricket, sports, scores, matches & schedules
@@ -163,8 +175,8 @@ function extractLiveSearchQuery(text) {
     return { isSearchRequest: true, query: trimmed, reason: 'SPORTS_LIVE' };
   }
 
-  // 4. Current events, news, trending & recent year facts (2025/2026/2027)
-  if (/\b(today\s+news|trending|aaj\s+ki\s+khabar|breaking\s+news|latest\s+news|current\s+affairs|latest\s+update|recent\s+update|aaj\s+kya\s+hua|abhi\s+kya\s+hua|happening\s+now|right\s+now|election\s+result|chunav|winner\s+of|2025|2026|2027)\b/i.test(trimmed)) {
+  // 4. Current events, news, khabar, trending & recent year facts (2025/2026/2027)
+  if (/\b(news|khabar|khabrein|samachar|headline|headlines|today\s+news|trending|aaj\s+ki\s+khabar|breaking\s+news|latest\s+news|current\s+affairs|latest\s+update|recent\s+update|aaj\s+kya\s+hua|abhi\s+kya\s+hua|happening\s+now|right\s+now|election\s+result|chunav|winner\s+of|2025|2026|2027)\b/i.test(trimmed)) {
     return { isSearchRequest: true, query: trimmed, reason: 'CURRENT_EVENTS' };
   }
 
