@@ -562,83 +562,27 @@ export default function App() {
             </div>
           </div>
 
-          {/* Quick Header Action Toggles */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {/* Strict Whitelist Mode Toggle */}
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={handleToggleStrictWhitelist}
-              disabled={updating}
-              style={{
-                fontSize: '0.75rem',
-                padding: '5px 10px',
-                background: settings?.strictWhitelistMode ? 'var(--accent-emerald-soft)' : 'rgba(255, 255, 255, 0.05)',
-                color: settings?.strictWhitelistMode ? 'var(--accent-emerald)' : 'var(--text-secondary)',
-                borderColor: settings?.strictWhitelistMode ? 'rgba(37, 211, 102, 0.4)' : undefined,
-              }}
-              title="Strict Whitelist Mode: silently drop non-VIP contacts without invoking AI"
+          {/* Clean Minimalist Topbar Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span
+              className={
+                settings?.personalAiOnlyMode
+                  ? 'pro-badge pro-badge-pink'
+                  : settings?.strictWhitelistMode
+                  ? 'pro-badge pro-badge-emerald'
+                  : settings?.autoReplyAll
+                  ? 'pro-badge pro-badge-cyan'
+                  : 'pro-badge pro-badge-neutral'
+              }
             >
-              <ShieldCheck size={12} style={{ marginRight: 4 }} />
-              Strict: {settings?.strictWhitelistMode ? 'ON' : 'OFF'}
-            </button>
-
-            {/* Personal AI Only Mode Toggle */}
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={handleTogglePersonalAiMode}
-              disabled={updating}
-              style={{
-                fontSize: '0.75rem',
-                padding: '5px 10px',
-                background: settings?.personalAiOnlyMode ? 'var(--accent-pink-soft)' : 'rgba(255, 255, 255, 0.05)',
-                color: settings?.personalAiOnlyMode ? 'var(--accent-pink)' : 'var(--text-secondary)',
-                borderColor: settings?.personalAiOnlyMode ? 'rgba(236, 72, 153, 0.45)' : undefined,
-              }}
-              title="Personal AI Mode: route exclusively to Personal AI-enabled contacts and drop all others"
-            >
-              <HeartHandshake size={12} style={{ marginRight: 4 }} />
-              Personal AI: {settings?.personalAiOnlyMode ? 'ON' : 'OFF'}
-            </button>
-
-            {/* Auto-Reply All Toggle */}
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={handleToggleAutoReplyAll}
-              disabled={updating}
-              style={{
-                fontSize: '0.75rem',
-                padding: '5px 10px',
-                background: settings?.autoReplyAll ? 'rgba(37, 211, 102, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                color: settings?.autoReplyAll ? '#25D366' : '#94a3b8',
-                borderColor: settings?.autoReplyAll ? 'rgba(37, 211, 102, 0.4)' : undefined,
-              }}
-              title="Toggle public Auto-Reply All vs Strict Whitelist"
-            >
-              <Sparkles size={12} style={{ marginRight: 4 }} />
-              Auto-Reply All: {settings?.autoReplyAll ? 'ON' : 'OFF'}
-            </button>
-
-            {/* Group Auto-Reply Toggle */}
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={handleToggleGroupAutoReply}
-              disabled={updating}
-              style={{
-                fontSize: '0.75rem',
-                padding: '5px 10px',
-                background: settings?.groupAutoReplyEnabled ? 'rgba(14, 165, 233, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                color: settings?.groupAutoReplyEnabled ? '#38bdf8' : '#94a3b8',
-                borderColor: settings?.groupAutoReplyEnabled ? 'rgba(14, 165, 233, 0.4)' : undefined,
-              }}
-              title="Toggle WhatsApp Group Auto-replies"
-            >
-              <MessagesSquare size={12} style={{ marginRight: 4 }} />
-              Groups: {settings?.groupAutoReplyEnabled ? 'ON' : 'OFF'}
-            </button>
+              {settings?.personalAiOnlyMode
+                ? 'Personal AI Mode'
+                : settings?.strictWhitelistMode
+                ? 'Strict Mode'
+                : settings?.autoReplyAll
+                ? 'Auto-Reply All'
+                : 'Standard'}
+            </span>
 
             {/* Refresh Button */}
             <button
@@ -646,7 +590,7 @@ export default function App() {
               className="chip-btn"
               onClick={handleRefresh}
               disabled={refreshing}
-              style={{ fontSize: '0.75rem', padding: '5px 10px' }}
+              style={{ fontSize: '0.75rem', padding: '5px 11px' }}
               title="Refresh studio status"
             >
               <RefreshCw
@@ -656,7 +600,7 @@ export default function App() {
                   animation: refreshing ? 'spin 1s linear infinite' : 'none',
                 }}
               />
-              {refreshing ? 'Refreshing' : 'Refresh'}
+              {refreshing ? 'Syncing' : 'Refresh'}
             </button>
           </div>
         </header>
@@ -672,10 +616,14 @@ export default function App() {
               contacts={contacts}
               logs={logs}
               serverOnline={serverOnline}
+              updating={updating}
               onNavigate={(tab) => setActiveTab(tab)}
               onOpenSimulator={() => setIsSimulatorOpen(true)}
               onOpenEnvModal={() => setIsEnvModalOpen(true)}
-              onRefresh={handleRefresh}
+              onToggleStrictWhitelist={handleToggleStrictWhitelist}
+              onTogglePersonalAiMode={handleTogglePersonalAiMode}
+              onToggleAutoReplyAll={handleToggleAutoReplyAll}
+              onToggleGroupAutoReply={handleToggleGroupAutoReply}
             />
           )}
 
